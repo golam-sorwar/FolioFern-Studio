@@ -1,0 +1,6 @@
+# Used by the test job of ci.yml only. These two take longest to compile and are compiled in every run, because only
+# outside libraries are kept. The tests take as long as before.
+[profile.dev.package.ff-imaging]
+opt-level = 1
+[profile.dev.package.ff-resize]
+opt-level = 1

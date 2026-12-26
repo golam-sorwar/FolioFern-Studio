@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Exercise the release gates with local files and a stand-in for GitHub. No repository access.
 set -euo pipefail
+unset CONTROLLER
 export TEST_DIR
 TEST_DIR=$(mktemp -d)
 trap 'rm -rf "$TEST_DIR"' EXIT
@@ -51,11 +52,12 @@ cat >bin/gh <<'MOCK'
 set -eu
 good_sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 other_sha=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
-ci_jobs='{"total_count":7,"jobs":[
+ci_jobs='{"total_count":8,"jobs":[
   {"name":"CI result","conclusion":"success"},
   {"name":"preflight","conclusion":"success"},
   {"name":"lint (ubuntu-24.04, --features ff-worker/heif)","conclusion":"success"},
   {"name":"lint (windows-2022)","conclusion":"success"},
+  {"name":"lint (macos-15)","conclusion":"success"},
   {"name":"test (ubuntu-24.04, true, linux-x64)","conclusion":"success"},
   {"name":"test (macos-15, false, macos-apple-silicon)","conclusion":"success"},
   {"name":"test (windows-2022, false)","conclusion":"success"}
@@ -186,8 +188,10 @@ case "$1 $2" in
     draft=$([[ -e edits ]] && echo false || echo true)
     (cd all && sha256sum -- *) | jq -R 'split("  ") | {name: .[1], digest: ("sha256:" + .[0])}' | jq -s \
       --arg case "$CASE" --arg sha "$good_sha" --arg other "$other_sha" --argjson late "$late" --argjson draft "$draft" '
-      {id: 9001, tag_name: "v1.2.3", draft: $draft, prerelease: false, target_commitish: $sha, assets: .} |
+      {id: 9001, name:"QuireHut 1.2.3", body:"## New in 1.2.3\r\nreleases/download/v1.2.3/\r\n", tag_name: "v1.2.3", draft: $draft, prerelease: false, target_commitish: $sha, assets: .} |
       if $case == "changed" then .target_commitish = $other
+      elif $case == "changed_notes" and $late then .body = "new notes"
+      elif $case == "changed_title" then .name = "a different release"
       elif $case == "wrong_draft_id" then .id = 9999
       elif $case == "wrong_draft_tag" then .tag_name = "v9.9.9"
       elif $case == "already_published" then .draft = false
@@ -283,7 +287,7 @@ reject wrong_ci_branch all 'wrong branch'
 reject wrong_ci_sha all 'wrong commit'
 reject many_ci_jobs all 'more than 100 jobs'
 reject pending all 'CI is still running'
-for name in 'CI result' preflight 'lint (ubuntu-24.04, --features ff-worker/heif)' 'lint (windows-2022)' \
+for name in 'CI result' preflight 'lint (ubuntu-24.04, --features ff-worker/heif)' 'lint (windows-2022)' 'lint (macos-15)' \
   'test (ubuntu-24.04, true, linux-x64)' 'test (macos-15, false, macos-apple-silicon)' 'test (windows-2022, false)'; do
   reject "drop_ci_job:$name" all "'$name' on $GOOD_SHA is missing"
 done
@@ -331,6 +335,8 @@ reject damaged all 'damaged'
 # Changes while the promotion was waiting or downloading
 reject main_moves_late all 'Branch main has moved'
 reject tag_appears_late all 'tag v1.2.3 already exists'
+reject changed_notes all 'release notes changed'
+reject changed_title all 'release title changed'
 reject replaced_late all 'file of the draft was replaced'
 reject retargeted_late all 'another commit'
 

@@ -1,8 +1,17 @@
 # Trials can omit Intel. Drafts and published releases require every installer and its tests.
 name: release
+run-name: ${{ inputs.publish && format('Promote draft {0}', inputs.promote_draft_id) || inputs.draft && 'Prepare private draft' || 'Try installers' }}
 on:
   workflow_dispatch:
     inputs:
+      expected_sha:
+        description: Frozen main commit for an automated draft
+        type: string
+        default: ''
+      controller:
+        description: Run ID supplied only by Prepare and Publish Release
+        type: string
+        default: ''
       intel:
         description: Include Intel Mac in a trial (always included for drafts and publishing)
         type: boolean
@@ -45,6 +54,10 @@ concurrency:
   group: release-${{ github.ref }}-${{ inputs.publish && 'promote' || inputs.draft && 'draft' || inputs.intel && 'trial-intel' || 'trial' }}
   cancel-in-progress: ${{ !inputs.draft && !inputs.publish }}
 env:
+  CONTROLLER: ${{ inputs.controller }}
+  DRAFT: ${{ inputs.draft }}
+  EXPECTED_SHA: ${{ inputs.expected_sha }}
+  PUBLISH: ${{ inputs.publish }}
   RUSTUP_TOOLCHAIN: 1.100.1
 jobs:
   plan:
@@ -83,6 +96,10 @@ jobs:
           fi
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
+      - name: Verify the owner and selected commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/release-authority.mjs
       - name: Exercise publishing checks offline
         run: bash scripts/test-publish.sh
       - name: Check release preconditions before continuing
@@ -104,6 +121,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
+        with: { persist-credentials: false }
       - uses: actions/setup-node@v7
         with: { node-version: 26 }
       - name: The media engine, unless it was built before
@@ -114,7 +132,7 @@ jobs:
           key: media-windows-x64-${{ hashFiles('scripts/ffmpeg.mjs', 'packaging/engines.json') }}
       - if: steps.media.outputs.cache-hit != 'true'
         run: |
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends g++-mingw-w64-x86-64-posix nasm meson ninja-build pkgconf
+          sudo apt-get -o Acquire::Retries=3 update && sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends g++-mingw-w64-x86-64-posix nasm meson ninja-build pkgconf
           node scripts/ffmpeg.mjs windows-x64
       - run: |
           node scripts/ffmpeg.mjs --sources "$RUNNER_TEMP/sources"
@@ -130,6 +148,8 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: installer-media-source
+          # The source tar contains compressed archives.
+          compression-level: 0
           path: installers/
           if-no-files-found: error
           retention-days: 7
@@ -150,6 +170,7 @@ jobs:
         shell: bash
     steps: &steps
       - uses: actions/checkout@v7
+        with: { persist-credentials: false }
       - uses: pnpm/action-setup@v6
         with: { version: 12 }
       - uses: actions/setup-node@v7
@@ -163,7 +184,8 @@ jobs:
         run: choco install -y nasm && echo "C:\Program Files\NASM" >> "$GITHUB_PATH"
       - run: rustup toolchain install 1.100.1 --profile minimal
       # Libraries that did not change are taken from the last trial build of main. The application is always compiled.
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        id: rust
         with:
           # Keep the existing Intel cache namespace after moving it out of the build matrix.
           shared-key: ${{ matrix.name == 'macos-intel' && 'macos-intel-build' || '' }}
@@ -212,30 +234,63 @@ jobs:
         with:
           path: vendor/ffmpeg
           key: ${{ steps.media.outputs.cache-primary-key }}
-      - name: Restore PDF, OCR and model files
-        id: engines
+      # Only the recognition engine is platform specific. Its build clears the
+      # previous language directory, so restore data only with a native engine.
+      - name: Identify the OCR and model dependencies
+        id: pins
+        run: |
+          node <<'NODE' >> "$GITHUB_OUTPUT"
+          const pins = require('./packaging/engines.json');
+          const digest = values => require('node:crypto').createHash('sha256').update(JSON.stringify(values)).digest('hex');
+          console.log('ocr=' + digest([pins.tesseract, pins.leptonica]));
+          console.log('data=' + digest([pins.languages, pins.background]));
+          NODE
+      - name: Restore the native OCR engine
+        id: ocr
         uses: actions/cache/restore@v6
         with:
-          path: |
-            vendor/tesseract
-            vendor/pdfium
+          path: &ocr-files |
+            vendor/tesseract/.built
+            vendor/tesseract/quirehut-tesseract*
+            vendor/tesseract/LICENSE-*
+          key: ocr-${{ matrix.os }}-${{ steps.pins.outputs.ocr }}-${{ hashFiles('scripts/tesseract.mjs') }}
+      - name: Restore shared language and model files
+        if: steps.ocr.outputs.cache-hit == 'true'
+        id: data
+        uses: actions/cache/restore@v6
+        with:
+          enableCrossOsArchive: true
+          path: &data-files |
+            vendor/tesseract/tessdata
             vendor/models
-          key: engines-${{ matrix.name }}-${{ hashFiles('scripts/setup.mjs', 'scripts/tesseract.mjs', 'scripts/languages.mjs', 'scripts/models.mjs', 'packaging/engines.json', 'crates/core/assets/languages.tsv', 'crates/core/assets/component*') }}
+          key: &data-key model-data-${{ steps.pins.outputs.data }}-${{ hashFiles('scripts/setup.mjs', 'scripts/languages.mjs', 'scripts/models.mjs', 'crates/core/src/languages.rs', 'crates/core/assets/languages.tsv', 'crates/core/assets/component*') }}
       - name: Prepare PDF, OCR and model files
-        if: steps.engines.outputs.cache-hit != 'true'
         run: |
           node scripts/setup.mjs
           node scripts/tesseract.mjs
           node scripts/models.mjs bundle vendor/models restore restore-gentle
-      - name: Save PDF, OCR and model files
-        if: steps.engines.outputs.cache-hit != 'true'
+      - name: Save the native OCR engine
+        if: github.ref == 'refs/heads/main' && steps.ocr.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
-          path: |
-            vendor/tesseract
-            vendor/pdfium
-            vendor/models
-          key: ${{ steps.engines.outputs.cache-primary-key }}
+          path: *ocr-files
+          key: ${{ steps.ocr.outputs.cache-primary-key }}
+      - name: Save shared language and model files once
+        if: runner.os == 'Linux' && github.ref == 'refs/heads/main' && steps.data.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          enableCrossOsArchive: true
+          path: *data-files
+          key: *data-key
+      - name: Report packaging cache hits
+        run: |
+          {
+            echo "### Cache hits"
+            echo "- Rust dependencies: ${{ steps.rust.outputs.cache-hit || 'miss' }}"
+            echo "- Media engine: ${{ runner.os == 'Windows' && 'upstream artifact' || steps.media.outputs.cache-hit || 'miss' }}"
+            echo "- OCR engine: ${{ steps.ocr.outputs.cache-hit || 'miss' }}"
+            echo "- Shared data: ${{ steps.data.outputs.cache-hit || 'miss' }}"
+          } >> "$GITHUB_STEP_SUMMARY"
       - run: pnpm install --frozen-lockfile
         working-directory: apps/desktop
       - name: Build the installer
@@ -329,13 +384,15 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: tried-${{ matrix.name }}
+          name: tried-${{ matrix.name }}-attempt-${{ github.run_attempt }}
           path: tried/
           if-no-files-found: ignore
           retention-days: 7
       - uses: actions/upload-artifact@v7
         with:
           name: installer-${{ matrix.name }}
+          # Preserve the installer bytes without recompressing each package.
+          compression-level: 0
           path: installers/
           if-no-files-found: error
           retention-days: 7
@@ -371,6 +428,7 @@ jobs:
     concurrency: { group: release-write, cancel-in-progress: false }
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
@@ -381,30 +439,16 @@ jobs:
       - name: Generate the signed-release manifest before checksums
         run: node scripts/updates.mjs all
       - run: cd all && export LC_ALL=C && sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt
-      - name: Make the draft, or replace an earlier one
+      - name: Make the draft after checking main again
         run: |
           set -euo pipefail
+          node .github/release-authority.mjs
           scripts/publish.sh --check-draft
           tag="v$(jq -r .version apps/desktop/package.json)"
           title="QuireHut ${tag#v}"
-          # GitHub refuses a release for a commit that no branch leads to when workflow files are in question.
-          if [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)" != "$GITHUB_SHA" ]; then
-            echo "::warning::$GITHUB_REF_NAME has moved on. If GitHub refuses the draft, push a branch work/release-${tag#v} at $GITHUB_SHA and run this job again. A draft for a commit that is no longer the tip of main cannot be promoted."
-          fi
-          states=$(gh release list --limit 100 --json tagName,isDraft --jq ".[] | select(.tagName == \"$tag\") | .isDraft")
-          count=$(printf '%s\n' "$states" | grep -c . || true)
-          if (( count > 1 )); then
-            echo "::error::More than one release exists for $tag. Remove the extra draft before continuing."
-            exit 1
-          elif [ "$states" = false ]; then
-            echo "::error::$tag is already published, and its files are never replaced."
-            exit 1
-          elif [ "$states" = true ]; then
-            gh release upload "$tag" all/* --clobber
-            gh release edit "$tag" --draft --target "$GITHUB_SHA" --title "$title" --notes-file docs/release-notes.md
-          else
-            gh release create "$tag" --draft --target "$GITHUB_SHA" --title "$title" --notes-file docs/release-notes.md all/*
-          fi
+          states=$(gh release list --limit 100 --json tagName --jq ".[] | select(.tagName == \"$tag\") | .tagName")
+          [[ -z "$states" ]] || { echo "::error::A release for $tag already exists."; exit 1; }
+          gh release create "$tag" --draft --target "$GITHUB_SHA" --title "$title" --notes-file docs/release-notes.md all/*
           draft_id=$(gh release view "$tag" --json databaseId --jq .databaseId)
           manifest_sha=$(sha256sum all/SHA256SUMS.txt | awk '{print $1}')
           {
@@ -552,4 +596,6 @@ jobs:
       - name: Verify draft contents and promote without rebuilding
         env:
           GH_TOKEN: ${{ github.token }}
-        run: scripts/publish.sh all
+        run: |
+          node .github/release-authority.mjs
+          scripts/publish.sh all

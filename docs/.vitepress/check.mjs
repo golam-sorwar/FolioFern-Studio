@@ -12,6 +12,11 @@ const pages = new Map([...files].filter(f => f.endsWith('.html')).map(f => [f, r
 const root = new URL('https://quirehut.golamsorwar.com/')
 let checked = 0
 for (const [file, html] of pages) {
+  if (!/<html\b[^>]* lang="en"/.test(html)) throw new Error('Missing page language in ' + file)
+  for (const [img] of html.matchAll(/<img\b[^>]*>/g)) {
+    // Vue emits a bare alt attribute for decorative images.
+    if (!/\salt(?:=|\s|>)/.test(img)) throw new Error('Missing image alternative in ' + file)
+  }
   for (const [, path] of html.matchAll(/(?:href|src)="([^"]+)"/g)) {
     const url = new URL(path, new URL(file, root))
     if (url.origin !== root.origin) continue
@@ -133,13 +138,32 @@ if (app['@type'] !== 'SoftwareApplication' || app.name !== 'QuireHut' ||
 }
 
 const startHtml = pages.get('start.html')
-for (const name of [...expectedAssets, 'SHA256SUMS.txt']) {
-  const link = 'https://github.com/golam-sorwar/QuireHut/releases/latest/download/' + name
-  if (!startHtml.includes('href="' + link + '"')) throw new Error('Missing download for ' + name)
+const releases = 'https://github.com/golam-sorwar/QuireHut/releases/'
+if (releaseAssets.releaseUrl !== releases + 'tag/' + releaseAssets.tag ||
+    releaseAssets.latestUrl !== releases + 'latest' ||
+    releaseAssets.checksumsUrl !== releases + 'latest/download/SHA256SUMS.txt' ||
+    !startHtml.includes('href="' + releaseAssets.releaseUrl + '"') ||
+    !startHtml.includes('href="' + releaseAssets.checksumsUrl + '"') ||
+    !startHtml.includes('>' + releaseAssets.tag + '</span>') ||
+    !startHtml.includes('Published ' + releaseAssets.publishedAt)) {
+  throw new Error('The download page and release metadata disagree')
 }
+const anchors = [...startHtml.matchAll(/<a\s([^>]+)>(.*?)<\/a>/gs)]
+const labels = new Set()
 for (const name of expectedAssets) {
+  const link = releases + 'latest/download/' + name
+  const entries = anchors.filter(([, attributes]) => attributes.includes('href="' + link + '"'))
+  if (entries.length !== 1) throw new Error('Expected one download for ' + name)
+  const [, attributes, body] = entries[0]
+  const label = plain(attributes.match(/\baria-label="([^"]+)"/)?.[1])
+  const text = plain(body.replace(/<[^>]+>/g, ' '))
   const size = releaseAssets.assets[name].size
-  if (!startHtml.includes(size)) throw new Error('Missing MB size "' + size + '" for ' + name + ' on start.html')
+  const spoken = label.replace('(' + size + ')', size)
+  if (!text.startsWith('Download ') || !text.endsWith(' ' + size) || !spoken.startsWith(text) ||
+      labels.has(label) || /(?:^|\s)(?:aria-hidden="true"|tabindex="-1")/.test(attributes)) {
+    throw new Error('Check the accessible name, size and keyboard access for ' + name)
+  }
+  labels.add(label)
 }
 if (!startHtml.includes('download-safety.html')) throw new Error('Missing download-safety.html link on start.html')
 

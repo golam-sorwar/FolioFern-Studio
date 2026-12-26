@@ -1,0 +1,116 @@
+name: Prepare and Publish Release
+run-name: Prepare v${{ inputs.version }} / publish ${{ inputs.publish }}
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Intended version on main (for example 1.0.0)
+        type: string
+        required: true
+      publish:
+        description: Authorise public publication of this exact verified version
+        type: boolean
+        required: true
+        default: false
+permissions: {}
+concurrency:
+  group: prepare-release-${{ github.repository }}-${{ github.ref }}-${{ github.actor }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: >-
+      github.repository == 'golam-sorwar/QuireHut' && github.ref == 'refs/heads/main' &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    permissions:
+      actions: write
+      checks: read
+      # Listing and reading private releases requires push access.
+      contents: write
+    outputs:
+      public: ${{ steps.release.outputs.public }}
+      version: ${{ steps.release.outputs.version }}
+      sha: ${{ steps.release.outputs.sha }}
+      release_id: ${{ steps.release.outputs.release_id }}
+      draft_run: ${{ steps.release.outputs.draft_run }}
+      manifest: ${{ steps.release.outputs.manifest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Check production CI and verify the accepted installers
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          AUTHORIZE_PUBLICATION: ${{ inputs.publish }}
+        run: node .github/prepare-release.mjs
+
+  website:
+    needs: prepare
+    environment: release-metadata
+    if: needs.prepare.outputs.public == 'true' && inputs.publish && github.triggering_actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 105
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Update the download page through a protected pull request and verify Pages
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PR_TOKEN }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_SHA: ${{ needs.prepare.outputs.sha }}
+          RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
+          RELEASE_MANIFEST: ${{ needs.prepare.outputs.manifest }}
+          DRAFT_RUN: ${{ needs.prepare.outputs.draft_run }}
+        run: node .github/release-site.mjs
+
+  report:
+    needs: [prepare, website]
+    if: always() && needs.prepare.result != 'skipped'
+    permissions: {}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Summarise release and website verification
+        env:
+          PREPARE: ${{ needs.prepare.result }}
+          WEBSITE: ${{ needs.website.result }}
+          PUBLIC: ${{ needs.prepare.outputs.public }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          SHA: ${{ needs.prepare.outputs.sha }}
+          DRAFT: ${{ needs.prepare.outputs.draft_run }}
+          RELEASE: ${{ needs.prepare.outputs.release_id }}
+          MANIFEST: ${{ needs.prepare.outputs.manifest }}
+        run: |
+          {
+            echo "## Release verification"
+            echo "- Production, packaging and integrity checks — $PREPARE"
+            if [[ "$PREPARE" == success ]]; then
+              echo "- Version $VERSION at $SHA"
+              echo "- [Draft run](https://github.com/$GITHUB_REPOSITORY/actions/runs/$DRAFT), release ID $RELEASE"
+              echo "- SHA256SUMS.txt digest $MANIFEST"
+              if [[ "$PUBLIC" == true ]]; then
+                echo "- [Verified public release](https://github.com/$GITHUB_REPOSITORY/releases/tag/v$VERSION)"
+              else
+                echo "- Private draft verified"
+              fi
+            else
+              echo "- Check the release state before taking further action."
+            fi
+            echo "- Metadata PR and Pages verification — $WEBSITE"
+          } >> "$GITHUB_STEP_SUMMARY"

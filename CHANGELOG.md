@@ -12,6 +12,12 @@
 - Everyday guides and technical pages are separate, each with its own menu. File limits and what QuireHut can't do yet are explained in plain words.
 - Choose an installer for your computer, preview the desktop tools and follow step-by-step guides for common file tasks.
 
+## 1.0.1 · Installation and update checks
+
+- Check upgrades from 1.0.0 for preserved settings and recent files. Keep the existing checks for older installations.
+- Check every installer and signed update against the private draft before publication. Verify download links and sizes again after publication.
+- Run related tests together on pull requests and keep the full cross-platform checks for releases.
+
 ## 1.0.0 · First stable release
 
 - Logs and masked reports hide the whole value after a secret name, also in JSON inside JSON, lines that were cut off, values containing bullet characters and names you add yourself. Dates and long numbers stay readable. Very long lines and private-use characters no longer block or break the window.

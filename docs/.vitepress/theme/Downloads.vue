@@ -150,7 +150,7 @@ onMounted(() => {
           <p>{{ os.optional.steps }}</p>
           <span class="filename optional-filename">{{ os.optional.file }}</span>
         </div>
-        <a class="optional-link" :href="downloadBase + os.optional.file" :aria-label="`Download ${os.optional.label} (${sizeOf(os.optional.file)})`">
+        <a class="optional-link" :href="downloadBase + os.optional.file" :aria-label="`Download archive · ${sizeOf(os.optional.file)} — ${os.optional.label}`">
           Download archive · {{ sizeOf(os.optional.file) }}
         </a>
       </div>

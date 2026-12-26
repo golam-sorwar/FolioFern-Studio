@@ -116,6 +116,7 @@ required_ci_jobs=(
   "preflight"
   "lint (ubuntu-24.04, --features ff-worker/heif)"
   "lint (windows-2022)"
+  "lint (macos-15)"
   "test (ubuntu-24.04, true, linux-x64)"
   "test (macos-15, false, macos-apple-silicon)"
   "test (windows-2022, false)"
@@ -199,12 +200,14 @@ diff <(printf '%s\n' "$expected_payload_sorted") <(printf '%s\n' "$manifest_entr
 check_release() {
   local release state names
   release=$(gh api "repos/$GITHUB_REPOSITORY/releases/$PROMOTE_DRAFT_ID")
-  state=$(jq -r --arg id "$PROMOTE_DRAFT_ID" --arg tag "$tag" --arg sha "$PROMOTE_SHA" --argjson draft "$1" '
+  state=$(jq -r --rawfile notes docs/release-notes.md --arg id "$PROMOTE_DRAFT_ID" --arg tag "$tag" --arg sha "$PROMOTE_SHA" --argjson draft "$1" '
     if (.id | tostring) != $id then "it has another ID than PROMOTE_DRAFT_ID"
     elif .tag_name != $tag then "it is for \(.tag_name)"
     elif .draft != $draft then (if .draft then "it is still a draft" else "it is already published" end)
     elif .prerelease != false then "it is marked as a pre-release"
     elif .target_commitish != $sha then "it belongs to another commit"
+    elif .name != ("QuireHut " + ($tag | ltrimstr("v"))) then "release title changed"
+    elif (.body | gsub("\r\n"; "\n") | sub("\n+$"; "")) != ($notes | sub("\n+$"; "")) then "release notes changed"
     else "ok"
     end' <<< "$release")
   [ "$state" = ok ] || stop "Release $PROMOTE_DRAFT_ID rejected: $state."
@@ -227,6 +230,7 @@ cmp "$files/SHA256SUMS.txt" "$got/SHA256SUMS.txt" || stop "The checksums are not
 check_main_head
 check_unpublished
 check_release true
+if [[ -n "${CONTROLLER:-}" ]]; then node .github/release-authority.mjs; fi
 
 gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$PROMOTE_DRAFT_ID" -F draft=false -f make_latest=true >/dev/null
 

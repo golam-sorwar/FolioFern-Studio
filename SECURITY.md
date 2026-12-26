@@ -29,3 +29,7 @@ Security fixes target the [latest stable release](https://github.com/golam-sorwa
 The maintainer reviews the private report, may ask for more detail and coordinates a fix and disclosure with the reporter. Please keep details private while a fix is prepared. Fixes and advisories can be followed through [releases](https://github.com/golam-sorwar/QuireHut/releases) and [security advisories](https://github.com/golam-sorwar/QuireHut/security/advisories).
 
 [Security model and platform limits](docs/security.md) · [Privacy and local storage](docs/privacy.md) · [Verify a download](docs/start.md#check-the-download)
+
+## Release automation
+
+Publication requires an explicit owner dispatch on the current main commit. The controller checks the draft identity and signed updater payloads independently. The final publication job checks the release again before making it public. Failure recovery reads GitHub metadata and logs from the trusted workflow without running proposed code or retrying publication. A designated merge still needs the required checks and independent approval. Keep the metadata PR credential separate from the signing keys and limit it to this repository.

@@ -50,8 +50,16 @@ Add a regression test for changes in behaviour. Use `scripts/test.sh` or `script
 
 ### GitHub checks
 
-Every pull request needs **CI result**. Website changes under `docs/`, the Pages and website workflows, and edits limited to the README or changelog run the website build and link checks without starting desktop runners. Application changes run preflight checks followed by the Linux, Windows and macOS jobs. A pull request that changes the site and the application runs both.
+Every pull request needs **CI result**. The scope job compares the merge commit with its base. Writing and website changes build and check the site. Documents used by Rust tests also select their readers. Page tests run on all three systems. A page change also runs complete browser workflows on Linux. Changes confined to the Mac installer checks, OCR checks or measurement script run Mac checks. Shared contracts, workflow changes, security policy edits, deletions and uncertain changes run all checks.
 
-Merging does not repeat the desktop suite. Pages builds and deploys site changes from `main`. For a direct push or release candidate, use **Actions → ci → Run workflow** on `main` to run both suites. Automated publication requires that full run on the exact release commit.
+Cargo metadata supplies the package graph, including development and platform dependencies. The selector adds programs started by tests and files read across packages, then follows reverse dependencies. The normal program build stays separate from test compilation so test features cannot hide a missing dependency. Nextest runs selected tests in parallel. Binding exports share a serial group, timing-sensitive tests run alone, and Cargo runs documentation tests separately.
+
+Only a manual full run on `main` saves compiled dependencies. Small nextest archives can be cached on the merge ref of a same-repository PR and are checked against pinned digests. The summaries show queue and execution times separately, along with cache hits and the number of dependencies actually compiled. A missing cache may lengthen a build. A cache hit alone does not prove a build was warm.
+
+Merging does not repeat the desktop suite. Pages deploys site changes from `main`. For a release, the full **ci** workflow must pass on the exact frozen commit. See the release process below.
+
+**Recover interrupted CI** covers validation runs and owner-triggered installer trials on current main or work branches. It can rerun a single interrupted job and its dependants after about 2, 5 and 10 minutes. It checks GitHub's runner or transfer evidence and the current commit again before each retry. A missing runner needs explicit evidence that GitHub could not assign it. Unknown cancellations, stale changes, test failures and publication are excluded.
+
+The owner may designate one owner-authored pull request from a same-repository `work/` branch in **Actions → Merge a designated owner PR** on `main`. Supply its number and full head commit. The workflow waits for approval and clean checks on that exact head and base, then requests a squash merge. A new commit needs a new dispatch. Required human reviews still apply.
 
 [Contribution rules](https://github.com/golam-sorwar/QuireHut/blob/main/CONTRIBUTING.md) · [Code of conduct](https://github.com/golam-sorwar/QuireHut/blob/main/CODE_OF_CONDUCT.md) · [Engineering constraints](https://github.com/golam-sorwar/QuireHut/blob/main/docs/specification-notes.md) · [Release process](https://github.com/golam-sorwar/QuireHut/blob/main/docs/signing.md)

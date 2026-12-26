@@ -1,0 +1,38 @@
+name: Merge a designated owner PR
+on:
+  workflow_dispatch:
+    inputs:
+      number:
+        description: Owner PR number on a work/ branch
+        type: string
+        required: true
+      head:
+        description: Exact PR head commit to merge after checks and reviews
+        type: string
+        required: true
+permissions: {}
+concurrency:
+  group: merge-owner-${{ inputs.number }}
+  cancel-in-progress: false
+jobs:
+  merge:
+    if: >-
+      github.repository == 'golam-sorwar/QuireHut' && github.ref == 'refs/heads/main' &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    permissions:
+      contents: write
+      actions: write
+      pull-requests: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/owner-merge.mjs
+          sparse-checkout-cone-mode: false
+      - run: node .github/owner-merge.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_HEAD: ${{ inputs.head }}
+          PR_NUMBER: ${{ inputs.number }}

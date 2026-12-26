@@ -2,9 +2,16 @@
 # Routine development pushes do not trigger full cross-platform CI; run it explicitly
 # via workflow_dispatch on main before publishing a release.
 name: ci
+run-name: >-
+  ${{ github.event_name == 'pull_request' && format('PR #{0} against {1}', github.event.pull_request.number, github.event.pull_request.base.sha) || format('Production CI at {0}', github.sha) }}
 on:
   pull_request:
   workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Frozen main commit supplied by the release controller
+        type: string
+        default: ''
 permissions:
   contents: read
 concurrency:
@@ -14,20 +21,24 @@ env:
   # New lints in a later compiler must not stop a build that worked yesterday.
   RUSTUP_TOOLCHAIN: 1.100.1
   # Pin the browser test runner so upstream updates do not break checks or bust the Chromium cache.
+  NEXTEST_VERSION: "0.9.154"
   PLAYWRIGHT_VERSION: "1.66.1"
   # Use identical code generation for the worker build and the tests that launch it.
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_TEST_DEBUG: "0"
   CARGO_INCREMENTAL: "0"
-# Compiled libraries are kept for trusted manual runs on main only and restored by other branches.
-# Keep lint and test artifacts under separate keys.
+# Only successful manual runs on main save the large Rust caches. PRs can restore them
+# and save small, checksum-verified test runner archives under their own merge refs.
 jobs:
   scope:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
+      route: ${{ steps.paths.outputs.route }}
+      profile: ${{ steps.profile.outputs.key }}
       app: ${{ steps.paths.outputs.app }}
       site: ${{ steps.paths.outputs.site }}
+      packages: ${{ steps.paths.outputs.packages }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -37,25 +48,44 @@ jobs:
       - name: Select checks from the complete merge diff
         id: paths
         env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
+          if [[ -n "$EXPECTED_SHA" ]]; then
+            [[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_SHA" == "$EXPECTED_SHA" ]] || exit 1
+          fi
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             git diff --no-renames --name-only -z "$BASE" HEAD | node .github/ci-scope.mjs >> "$GITHUB_OUTPUT"
           else
-            printf 'app=true\nsite=true\n' >> "$GITHUB_OUTPUT"
+            printf 'app=true\nsite=true\npackages=all\nroute=full\n' >> "$GITHUB_OUTPUT"
           fi
+      - name: Identify the dependency configuration independently of the app version
+        id: profile
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import hashlib, json, pathlib, tomllib
+          root = tomllib.loads(pathlib.Path("Cargo.toml").read_text())
+          root["workspace"]["package"].pop("version", None)
+          key = hashlib.sha256(json.dumps(root, sort_keys=True).encode())
+          for path in (".cargo/config.toml", ".github/ci-profile.toml"):
+              key.update(pathlib.Path(path).read_bytes())
+          print("key=" + key.hexdigest()[:20])
+          PY
       - name: Repository rules and routing tests
         run: |
           node scripts/rules.mjs
           node scripts/check-agent-docs.mjs
-          node --test .github/ci-scope.test.mjs
+          node --test .github/*.test.mjs tests/fixtures/upgrade.test.mjs
   website:
     needs: scope
     if: needs.scope.outputs.site == 'true'
     uses: ./.github/workflows/site.yml
   preflight:
     needs: scope
+    outputs:
+      frontend: ${{ steps.bundle.outputs.name }}
+      digest: ${{ steps.bundle.outputs.digest }}
     if: needs.scope.outputs.app == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -88,40 +118,69 @@ jobs:
         working-directory: apps/desktop
         run: |
           pnpm build && pnpm test && pnpm format:check
+      # The Linux browser tests need the bundle that passed preflight on this commit.
+      # Keep its identity with the job outputs when only a dependent job is rerun.
+      - name: Record the tested frontend
+        if: needs.scope.outputs.route != 'mac' && needs.scope.outputs.route != 'frontend-tests'
+        id: bundle
+        run: |
+          test -s apps/desktop/dist/index.html
+          tar -cf "$RUNNER_TEMP/frontend.tar" -C apps/desktop dist
+          echo "name=frontend-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          echo "digest=$(sha256sum "$RUNNER_TEMP/frontend.tar" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        if: needs.scope.outputs.route != 'mac' && needs.scope.outputs.route != 'frontend-tests'
+        with:
+          name: ${{ steps.bundle.outputs.name }}
+          path: ${{ runner.temp }}/frontend.tar
+          if-no-files-found: error
+          retention-days: 7
       - name: Write summary
         if: always()
         run: |
           echo "### Preflight (${{ job.status }})" >> "$GITHUB_STEP_SUMMARY"
           echo "- Commit: \`${{ github.sha }}\`" >> "$GITHUB_STEP_SUMMARY"
           echo "- Event: \`${{ github.event_name }}\`" >> "$GITHUB_STEP_SUMMARY"
-  # Platform-specific lints with isolated Rust caches.
+  # Only Windows keeps its libraries here. The others finish well before the tests without, and space is scarce.
   lint:
-    needs: preflight
+    if: needs.scope.outputs.route == 'full' && needs.scope.outputs.app == 'true'
+    needs: [scope, preflight]
     strategy:
       fail-fast: false
       matrix:
         include:
           - { os: ubuntu-24.04, features: --features ff-worker/heif }
           - { os: windows-2022, features: '' }
+          - { os: macos-15, features: '' }
     runs-on: ${{ matrix.os }}
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-        with: { version: 12 }
-      - uses: actions/setup-node@v7
         with:
-          node-version: 26
-          cache: pnpm
-          cache-dependency-path: apps/desktop/pnpm-lock.yaml
+          persist-credentials: false
       - run: rustup toolchain install 1.100.1 --profile minimal --component clippy
-      - uses: Swatinem/rust-cache@v2
+      # Cargo 1.100 groups artifacts by package. Keep the third-party ff crate while
+      # excluding workspace packages that the cache action could mistake for ff-<hash>.
+      - &rust-cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: github.job == 'test' || runner.os == 'Windows'
+        id: rust
         with:
-          shared-key: ci-lint-${{ matrix.os }}-${{ matrix.features != '' && 'heif' || 'base' }}
+          shared-key: ci-${{ github.job }}-${{ matrix.os }}-${{ matrix.os == 'ubuntu-24.04' && 'heif' || 'base' }}-${{ needs.scope.outputs.profile }}
           cache-bin: false
-          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' }}
+          cache-targets: false
+          cache-directories: |
+            target/debug/build/*
+            !target/debug/build/ff-*
+            !target/debug/build/quirehut-desktop
+          save-if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+      - &found
+        name: Look for restored Rust libraries
+        id: found
+        run: |
+          if [ -d target/debug/build ]; then echo "libraries=true"; else echo "libraries=false"; fi >> "$GITHUB_OUTPUT"
       - if: runner.os == 'Linux'
         run: sudo apt-get -o Acquire::Retries=3 update && sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends libwebkit2gtk-4.1-dev libheif-dev nasm
       - if: runner.os == 'Windows'
@@ -135,22 +194,57 @@ jobs:
           }
           retry choco install -y nasm
           echo "C:\Program Files\NASM" >> "$GITHUB_PATH"
+      - if: runner.os == 'macOS'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: brew install nasm pkgconf || { sleep 10; brew install nasm pkgconf; }
       - run: node scripts/setup.mjs
-      - run: pnpm install --frozen-lockfile && pnpm build
-        working-directory: apps/desktop
-      - run: cargo clippy --locked --workspace --all-targets ${{ matrix.features }} -- -D warnings
-  test:
-    needs: preflight
-    # Linux reads HEIC with libheif. The other systems are tested as packaged, with the codec of the system.
-    # macOS is tested on Apple silicon, also when a machine is slow to come. Homebrew has no ready checkers for Intel
-    # any more, and compiling them takes over an hour. release.yml builds and tries the installers for both.
+      - name: Clippy
+        run: node .github/ci-report.mjs run Clippy -- cargo clippy --locked --workspace --all-targets ${{ matrix.features }} -- -D warnings
+      - &times
+        name: Write build times
+        if: always()
+        env:
+          CACHE_EXACT: ${{ steps.rust.outputs.cache-hit }}
+          CACHE_FOUND: ${{ steps.found.outputs.libraries }}
+        run: node .github/ci-report.mjs summary
+  frontend:
+    needs: [scope, preflight]
+    if: needs.scope.outputs.route == 'frontend' || needs.scope.outputs.route == 'frontend-tests'
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: ubuntu-24.04, heif: true, media: linux-x64 }
-          - { os: macos-15, heif: false, media: macos-apple-silicon }
-          - { os: windows-2022, heif: false }
+        os: [macos-15, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: pnpm/action-setup@v6
+        with: { version: 12 }
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+          cache-dependency-path: apps/desktop/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile && pnpm build && pnpm test
+        working-directory: apps/desktop
+
+  test:
+    needs: [scope, preflight]
+    if: needs.scope.outputs.app == 'true' && needs.scope.outputs.route != 'frontend-tests'
+    # Keep production matrix field order stable. The publication gate checks the complete job names.
+    strategy:
+      fail-fast: false
+      matrix:
+        include: >-
+          ${{ fromJSON(
+            needs.scope.outputs.route == 'mac' &&
+              '[{"os":"macos-15","heif":false,"media":"macos-apple-silicon"}]' ||
+            needs.scope.outputs.route == 'frontend' &&
+              '[{"os":"ubuntu-24.04","heif":true,"media":"linux-x64"}]' ||
+              '[{"os":"ubuntu-24.04","heif":true,"media":"linux-x64"},{"os":"macos-15","heif":false,"media":"macos-apple-silicon"},{"os":"windows-2022","heif":false}]'
+          ) }}
     runs-on: ${{ matrix.os }}
     env:
       FEATURES: ${{ matrix.heif && '--features ff-worker/heif' || '' }}
@@ -159,6 +253,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@v6
         with: { version: 12 }
       - uses: actions/setup-node@v7
@@ -169,12 +265,41 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - run: rustup toolchain install 1.100.1 --profile minimal --component clippy
-      - uses: Swatinem/rust-cache@v2
+      - run: rustup toolchain install 1.100.1 --profile minimal
+      - *rust-cache
+      - name: Cache the nextest archive
+        if: >-
+          needs.scope.outputs.packages != 'none' && (github.ref == 'refs/heads/main' ||
+          (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
+          github.ref == format('refs/pull/{0}/merge', github.event.pull_request.number)))
+        uses: actions/cache@v6
         with:
-          shared-key: ci-test-${{ matrix.os }}-${{ matrix.heif && 'heif' || 'base' }}
-          cache-bin: false
-          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' }}
+          path: ${{ runner.temp }}/nextest.tar.gz
+          key: nextest-${{ runner.os }}-${{ runner.arch }}-${{ env.NEXTEST_VERSION }}
+      - *found
+      - name: Test runner
+        if: needs.scope.outputs.packages != 'none'
+        run: |
+          version="$NEXTEST_VERSION"
+          case "$RUNNER_OS" in
+            Linux) target=x86_64-unknown-linux-gnu sum=4168dffaa1d41dd9490c7027e4f59fe654d0a139cebcc96bf418d42c7c4b0e31 ;;
+            macOS) target=universal-apple-darwin sum=0418664e66de28e13d9e2cf8c3e0db947b2f59c6d5133c593538aef4e23f4ca8 ;;
+            Windows) target=x86_64-pc-windows-msvc sum=f87b8ed439cdcee1a9d623a9535babf964ab02854904c8a25380d8bded267b40 ;;
+          esac
+          cd "$RUNNER_TEMP"
+          if command -v sha256sum >/dev/null; then check=(sha256sum); else check=(shasum -a 256); fi
+          valid() { echo "$sum  nextest.tar.gz" | "${check[@]}" -c -; }
+          if [[ ! -s nextest.tar.gz ]] || ! valid; then
+            curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 -o nextest.tar.gz \
+              "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$version/cargo-nextest-$version-$target.tar.gz"
+            valid
+          fi
+          mkdir nextest
+          tar -xzf nextest.tar.gz -C nextest
+          runner="$RUNNER_TEMP/nextest/cargo-nextest"
+          if [[ "$RUNNER_OS" == Windows ]]; then runner="$runner.exe"; fi
+          test -f "$runner"
+          echo "NEXTEST_BIN=$runner" >> "$GITHUB_ENV"
       - name: Linux libraries and checkers
         if: runner.os == 'Linux'
         run: |
@@ -208,7 +333,13 @@ jobs:
               sleep 10
             done
           }
-          retry choco install -y nasm qpdf poppler openssl tesseract
+          # Git for Windows can already supply the OpenSSL command used by the PDF tests.
+          checkers=(nasm qpdf poppler tesseract)
+          if ! openssl version 2>/dev/null | grep -Eq '^OpenSSL 3[.]' ||
+             ! openssl list -commands | grep -qw ocsp; then
+            checkers+=(openssl)
+          fi
+          retry choco install -y "${checkers[@]}"
           # Git brings an old reader of the same name, which comes first here and turns Arabic around.
           rm -f /mingw64/bin/pdftotext.exe /ucrt64/bin/pdftotext.exe
           # Other tools of the machine bring one as well, so the folder of these packages goes first.
@@ -249,15 +380,34 @@ jobs:
       # The engine for Windows is built and tried by the release workflow.
       - if: matrix.media
         name: The media engine, unless it was built before
+        id: media
         uses: actions/cache@v6
         with:
           path: vendor/ffmpeg
           key: media-${{ matrix.media }}-${{ hashFiles('scripts/ffmpeg.mjs', 'packaging/engines.json') }}
       - if: matrix.media
         run: node scripts/ffmpeg.mjs && echo "FF_NEEDS_MEDIA=1" >> "$GITHUB_ENV"
-      - name: Build frontend bundle for Rust/UI integration tests
+      # Linux also needs the installed runtime packages to check licences.
+      - run: pnpm install --frozen-lockfile
         working-directory: apps/desktop
-        run: pnpm install --frozen-lockfile && pnpm build
+      - if: runner.os == 'Linux' && needs.preflight.outputs.frontend != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.preflight.outputs.frontend }}
+          path: ${{ runner.temp }}
+      - name: Verify the tested Linux frontend before using it
+        if: runner.os == 'Linux' && needs.preflight.outputs.frontend != ''
+        env:
+          EXPECTED: ${{ needs.preflight.outputs.digest }}
+        run: |
+          [[ "$EXPECTED" =~ ^[0-9a-f]{64}$ ]]
+          echo "$EXPECTED  $RUNNER_TEMP/frontend.tar" | sha256sum -c -
+          tar -xf "$RUNNER_TEMP/frontend.tar" -C apps/desktop
+          test -s apps/desktop/dist/index.html
+      - name: Build frontend bundle for Rust/UI integration tests
+        if: runner.os != 'Linux' || needs.preflight.outputs.frontend == ''
+        working-directory: apps/desktop
+        run: pnpm build
       - name: Check platform-specific desktop behaviour
         if: runner.os != 'Linux'
         working-directory: apps/desktop
@@ -267,16 +417,43 @@ jobs:
         run: |
           node scripts/models.mjs bundle "$RUNNER_TEMP/test-models" en-de restore
           echo "FF_COMPONENT_TESTS=$RUNNER_TEMP/test-models" >> "$GITHUB_ENV"
-      # Linux and Windows do this in the job above, beside the tests. Mac machines are scarce, so one does both.
-      - run: cargo clippy --locked --workspace --all-targets $FEATURES -- -D warnings
-        if: runner.os == 'macOS'
-      - run: cargo build --locked --workspace --timings $FEATURES
-      - run: cargo test --locked --workspace --no-fail-fast $FEATURES
+      # Built on its own first, as it is released: the tests turn on features that would hide a mistake here.
+      - name: Build the programs
+        run: node .github/ci-report.mjs run "Build the programs" -- cargo build --config .github/ci-profile.toml --locked --workspace --timings $FEATURES
+      # Keep the workspace feature graph intact even when executing a subset of tests.
+      - name: Build the tests
+        if: needs.scope.outputs.packages != 'none'
+        run: node .github/ci-report.mjs run "Build the tests" -- cargo test --config .github/ci-profile.toml --locked --workspace --no-run $FEATURES
+      - name: Rust tests
         timeout-minutes: 45
+        env:
+          # Every package, except in a pull request that cannot reach some of them. See ci-packages.mjs.
+          PACKAGES: ${{ needs.scope.outputs.packages }}
+        run: |
+          chosen=()
+          case "$PACKAGES" in
+            all) ;;
+            none) echo "No Rust test depends on what changed."; exit 0 ;;
+            *)
+              [[ "$PACKAGES" =~ ^(ff-[a-z0-9-]+|quirehut-desktop)(\ (ff-[a-z0-9-]+|quirehut-desktop))*$ ]] || exit 1
+              read -r -a names <<< "$PACKAGES"
+              filter=$(printf ' | package(=%s)' "${names[@]}")
+              chosen=(-E "${filter:3}" --no-tests=warn)
+              ;;
+          esac
+          options=(--config .github/ci-profile.toml --locked --workspace $FEATURES)
+          threads=$(node -e "process.stdout.write(String(Math.min(4, require('node:os').availableParallelism())))")
+          result=0
+          node .github/ci-report.mjs run "Rust tests" -- "$NEXTEST_BIN" nextest run "${options[@]}" \
+            --config-file .github/nextest.toml --test-threads "$threads" --no-fail-fast "${chosen[@]}" || result=1
+          # Nextest does not run doctests. Keep Cargo's workspace feature set on Linux.
+          node .github/ci-report.mjs run Doctests -- cargo test "${options[@]}" --doc --no-fail-fast || result=1
+          exit "$result"
       - name: Mixed-direction PDF rotations and extraction
+        if: needs.scope.outputs.packages != 'none'
         run: |
           for seed in 2 13; do
-            # The workspace test build already compiles examples with the shared feature set.
+            # The build above compiles the examples too.
             result=$(target/debug/examples/stress crates/pdf/tests/made/arabic.pdf "$seed" 100)
             echo "$result"
             grep -F 'arabic.pdf: ok 100 refused 0 bad 0 ' <<< "$result"
@@ -293,6 +470,7 @@ jobs:
         if: runner.os == 'macOS'
         run: python3 tests/fixtures/check_ocr.py /System/Library/Fonts/Supplemental/Arial.ttf
       - name: Browser for complete workflows, unless it was kept before
+        id: browser
         if: runner.os == 'Linux'
         uses: actions/cache@v6
         with:
@@ -302,21 +480,26 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           npm install --global "playwright@${PLAYWRIGHT_VERSION}"
-          npx playwright install --with-deps chromium
+          playwright install --with-deps chromium
           FF_REQUIRE_FLOWS=1 NODE_PATH="$(npm root --global)" node tests/ui/run.mjs
       - run: node scripts/notices.mjs --check
         if: runner.os == 'Linux'
+      - *times
       - name: Write summary
         if: always()
         run: |
           echo "### Test (${{ matrix.os }} — ${{ job.status }})" >> "$GITHUB_STEP_SUMMARY"
           echo "- Commit: \`${{ github.sha }}\`" >> "$GITHUB_STEP_SUMMARY"
           echo "- Event: \`${{ github.event_name }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Media cache hit: ${{ steps.media.outputs.cache-hit || 'no' }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Browser cache hit: ${{ steps.browser.outputs.cache-hit || 'no' }}" >> "$GITHUB_STEP_SUMMARY"
           echo "- Features: \`${FEATURES:-none}\`" >> "$GITHUB_STEP_SUMMARY"
 
   result:
     name: CI result
-    needs: [scope, website, preflight, lint, test]
+    permissions:
+      actions: read
+    needs: [scope, website, preflight, lint, frontend, test]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -324,14 +507,36 @@ jobs:
       - name: Require every selected check to succeed
         env:
           CHECKS: ${{ toJSON(needs) }}
+          EVENT: ${{ github.event_name }}
         run: |
-          jq -e '
+          jq -e --arg event "$EVENT" '
+            .scope.outputs as $s |
+            ($s.app == "true") as $app |
+            ($s.site == "true") as $site |
+            def required($enabled): if $enabled then .result == "success" else .result == "skipped" end;
             .scope.result == "success" and
-            (.scope.outputs.app == "true" or .scope.outputs.site == "true") and
-            (if .scope.outputs.app == "true" then
-              .preflight.result == "success" and .lint.result == "success" and .test.result == "success"
-            else .scope.outputs.app == "false" and .preflight.result == "skipped" and
-              .lint.result == "skipped" and .test.result == "skipped" end) and
-            (if .scope.outputs.site == "true" then .website.result == "success"
-            else .scope.outputs.site == "false" and .website.result == "skipped" end)
+            ($app or $s.app == "false") and ($site or $s.site == "false") and ($app or $site) and
+            (["full","mac","frontend","frontend-tests"] | index($s.route) != null) and
+            ($s.route == "full" or ($app and $s.packages == "none")) and
+            ($event == "pull_request" or ($app and $site and $s.route == "full" and $s.packages == "all")) and
+            (.website | required($site)) and (.preflight | required($app)) and
+            (.lint | required($app and $s.route == "full")) and
+            (.frontend | required($s.route == "frontend" or $s.route == "frontend-tests")) and
+            (.test | required($app and $s.route != "frontend-tests"))
           ' <<< "$CHECKS"
+      - name: Report job queues separately from execution
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" |
+            jq -r '
+              "### Runner times in seconds", "", "| Job | Queue | Execution |", "| --- | ---: | ---: |",
+              (.jobs[] | select(.completed_at and .conclusion != "skipped") |
+                (.created_at | fromdate) as $created | (.started_at | fromdate) as $start |
+                (.completed_at | fromdate) as $end |
+                if $start < $created then "| \(.name) | reused | reused |"
+                elif .runner_id == 0 then "| \(.name) | \($end - $created) | no runner |"
+                else "| \(.name) | \($start - $created) | \($end - $start) |" end)
+            ' >> "$GITHUB_STEP_SUMMARY"
