@@ -49,7 +49,7 @@ The pictures show the version in development. [Step-by-step guides](https://quir
 
 Links download the [latest release](https://github.com/golam-sorwar/QuireHut/releases/latest). Sizes are approximate and may change between releases.
 
-| Your computer | Download | Size (v1.0.0) |
+| Your computer | Download | Size (v1.0.1) |
 | --- | --- | ---: |
 | **Windows** 10 or 11, 64-bit | [Installer (.exe)](https://github.com/golam-sorwar/QuireHut/releases/latest/download/QuireHut-windows-x64-setup.exe) | 433 MB |
 | **Mac with Apple silicon**, macOS 12+ | [Disk image (.dmg)](https://github.com/golam-sorwar/QuireHut/releases/latest/download/QuireHut-macos-apple-silicon.dmg) | 164 MB |
