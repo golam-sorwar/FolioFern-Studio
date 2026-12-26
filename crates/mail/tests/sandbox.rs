@@ -1346,3 +1346,187 @@ fn today_messages_counts_respect_local_midnight_through_service_stats() {
     assert_eq!(stats.total_messages, 2);
     assert_eq!(stats.today_messages, 1);
 }
+
+#[test]
+fn oversized_smtp_data_line_replies_5xx_records_attempt_and_stores_no_partial_message() {
+    let (_dir, service, project, _) = start_service();
+    let stream = TcpStream::connect(("127.0.0.1", project.smtp_port)).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(15))).unwrap();
+    stream.set_write_timeout(Some(Duration::from_secs(15))).unwrap();
+    let mut w = stream.try_clone().unwrap();
+    let mut r = BufReader::new(stream);
+    assert_eq!(read_reply(&mut r).0, 220);
+    w.write_all(b"EHLO line.test\r\nMAIL FROM:<sender@example.test>\r\nRCPT TO:<rcpt@example.test>\r\nDATA\r\n")
+        .unwrap();
+    w.flush().unwrap();
+    assert_eq!(read_reply(&mut r).0, 250);
+    assert_eq!(read_reply(&mut r).0, 250);
+    assert_eq!(read_reply(&mut r).0, 250);
+    assert_eq!(read_reply(&mut r).0, 354);
+
+    // Send headers followed by a single body line exceeding the 2 MiB line limit without CRLF.
+    w.write_all(b"From: sender@example.test\r\nTo: rcpt@example.test\r\nSubject: Partial\r\n\r\n")
+        .unwrap();
+    let chunk = vec![b'a'; 8192];
+    let mut remaining = (2usize << 20) + 64;
+    while remaining > 0 {
+        let take = remaining.min(chunk.len());
+        if w.write_all(&chunk[..take]).is_err() {
+            break;
+        }
+        remaining -= take;
+    }
+    let _ = w.flush();
+
+    let (code, reply) = read_reply(&mut r);
+    assert!(
+        (500..600).contains(&code),
+        "expected 5xx SMTP reply, got {code} {reply:?}"
+    );
+    assert_eq!(service.inbox("default", MailInboxQuery::default()).unwrap().total, 0);
+    let attempts = service.attempts("default", 10).unwrap();
+    assert_eq!(attempts.len(), 1, "{attempts:?}");
+    assert_eq!(attempts[0].outcome, "rejected");
+    assert_eq!(attempts[0].code, code);
+    assert_eq!(attempts[0].envelope_from, "sender@example.test");
+    assert_eq!(attempts[0].recipients, vec!["rcpt@example.test"]);
+
+    // Oversized command line outside DATA also returns 500 instead of silently closing.
+    let cmd_stream = TcpStream::connect(("127.0.0.1", project.smtp_port)).unwrap();
+    cmd_stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    cmd_stream.set_write_timeout(Some(Duration::from_secs(10))).unwrap();
+    let mut cw = cmd_stream.try_clone().unwrap();
+    let mut cr = BufReader::new(cmd_stream);
+    assert_eq!(read_reply(&mut cr).0, 220);
+    let mut long_cmd = b"EHLO ".to_vec();
+    long_cmd.resize((16usize << 10) + 32, b'x');
+    let _ = cw.write_all(&long_cmd);
+    let _ = cw.flush();
+    let (cmd_code, cmd_reply) = read_reply(&mut cr);
+    assert_eq!(cmd_code, 500, "{cmd_reply:?}");
+
+    // Subsequent valid mail still captures normally.
+    let ok = smtp_send(
+        &project,
+        "after@example.test",
+        &["rcpt@example.test"],
+        "From: after@example.test\r\nTo: rcpt@example.test\r\nSubject: After\r\n\r\nHello",
+        false,
+    );
+    assert!(ok.iter().any(|(c, _)| *c == 250), "{ok:?}");
+    assert_eq!(service.inbox("default", MailInboxQuery::default()).unwrap().total, 1);
+    service.stop_all();
+}
+
+#[test]
+fn mbox_export_writes_rfc4155_utc_asctime_dates_preserving_timestamps() {
+    let dir = tempfile::tempdir().unwrap();
+    let service = MailService::new(dir.path(), Arc::new(|_| {})).unwrap();
+    let m1 = service
+        .import_eml(
+            "default",
+            b"From: alice@example.test\r\nTo: r@example.test\r\nSubject: DoubleDigit\r\n\r\nOne\r\n",
+            "seed",
+        )
+        .unwrap();
+    let m2 = service
+        .import_eml(
+            "default",
+            b"From: bob@example.test\r\nTo: r@example.test\r\nSubject: SingleDigit\r\n\r\nTwo\r\n",
+            "seed",
+        )
+        .unwrap();
+    let m3 = service
+        .import_eml(
+            "default",
+            b"From: carol@example.test\r\nTo: r@example.test\r\nSubject: LeapDay\r\n\r\nThree\r\n",
+            "seed",
+        )
+        .unwrap();
+
+    let db = dir.path().join("email-sandbox.sqlite");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute(
+        "UPDATE messages SET envelope_from = 'alice@example.test', received_at = '2026-01-15T10:20:30.000Z', at_ms = 1768472430000 WHERE id = ?1",
+        rusqlite::params![m1.id],
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE messages SET envelope_from = 'bob@example.test', received_at = '2026-01-05T04:05:06.789Z', at_ms = 1767585906789 WHERE id = ?1",
+        rusqlite::params![m2.id],
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE messages SET envelope_from = '', received_at = '2024-02-29T23:59:59.000Z', at_ms = 1709251199000 WHERE id = ?1",
+        rusqlite::params![m3.id],
+    )
+    .unwrap();
+    drop(conn);
+
+    let mbox = service.export_mbox("default").unwrap();
+    let text = String::from_utf8_lossy(&mbox);
+    assert!(
+        text.contains("From alice@example.test Thu Jan 15 10:20:30 2026\r\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("From bob@example.test Mon Jan  5 04:05:06 2026\r\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("From MAILER-DAEMON Thu Feb 29 23:59:59 2024\r\n"),
+        "{text}"
+    );
+    assert!(!text.contains("2026-01-15T10:20:30"), "{text}");
+}
+
+#[test]
+fn a_very_long_message_line_is_answered_after_the_message_and_the_connection_goes_on() {
+    let (_dir, service, project, _) = start_service();
+    let stream = TcpStream::connect(("127.0.0.1", project.smtp_port)).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+    stream.set_write_timeout(Some(Duration::from_secs(30))).unwrap();
+    let mut w = stream.try_clone().unwrap();
+    let mut r = BufReader::new(stream);
+    let mut say = |text: &[u8]| {
+        w.write_all(text).unwrap();
+        w.flush().unwrap();
+    };
+    assert_eq!(read_reply(&mut r).0, 220);
+    say(b"EHLO line.test\r\n");
+    assert_eq!(read_reply(&mut r).0, 250);
+
+    // An attachment written as one line, as some libraries send it. A real sender writes the whole
+    // message before it reads the answer, so every byte must be taken.
+    let start = |say: &mut dyn FnMut(&[u8]), r: &mut BufReader<TcpStream>| {
+        say(b"MAIL FROM:<sender@example.test>\r\n");
+        assert_eq!(read_reply(r).0, 250);
+        say(b"RCPT TO:<rcpt@example.test>\r\n");
+        assert_eq!(read_reply(r).0, 250);
+        say(b"DATA\r\n");
+        assert_eq!(read_reply(r).0, 354);
+    };
+    start(&mut say, &mut r);
+    say(b"Subject: Too long\r\n\r\n");
+    say(&vec![b'a'; 10 << 20]);
+    // Neither a stuffed dot nor a dot at the end of a line closes the message.
+    say(b".\r\n..\r\nQUIT\r\n.\r\n");
+    let (code, reply) = read_reply(&mut r);
+    assert_eq!(code, 500, "{reply}");
+    assert_eq!(service.inbox("default", MailInboxQuery::default()).unwrap().total, 0);
+    let attempts = service.attempts("default", 10).unwrap();
+    assert_eq!((attempts.len(), attempts[0].code), (1, 500));
+
+    start(&mut say, &mut r);
+    say(b"Subject: Next\r\n\r\nHello\r\n.\r\n");
+    assert_eq!(read_reply(&mut r).0, 250);
+    let inbox = service.inbox("default", MailInboxQuery::default()).unwrap();
+    assert_eq!(inbox.total, 1);
+
+    // The same holds for a command.
+    say(&[b"NOOP ".as_slice(), &vec![b'x'; 1 << 20], b"\r\n"].concat());
+    assert_eq!(read_reply(&mut r).0, 500);
+    say(b"NOOP\r\n");
+    assert_eq!(read_reply(&mut r).0, 250);
+    service.stop_all();
+}

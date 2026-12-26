@@ -472,7 +472,15 @@ mod tests {
         }
         let total = &report["summary"]["currencyTotals"][0];
         let shown = &reviewed["summary"]["currencyTotals"][0];
-        for sum in ["currency", "leftTotal", "rightTotal", "difference"] {
+        for sum in [
+            "currency",
+            "leftTotal",
+            "rightTotal",
+            "difference",
+            "matchedTotal",
+            "changedLeftTotal",
+            "changedRightTotal",
+        ] {
             assert_eq!(total[sum], shown[sum], "{sum}");
         }
         assert_eq!(total["leftTotal"], "2298.000001");

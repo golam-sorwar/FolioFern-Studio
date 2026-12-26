@@ -1,6 +1,7 @@
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { formatAmount, ISO_CODES, readAmount } from '@/lib/amounts';
 import * as bridge from '@/lib/bridge';
 import { createDecisionStack, pushDecision, undoDecision, type DataTable, type ReconcileReport } from '@/lib/data';
 import { closeTab, closing, notices, openTool, tabs, unsaved } from '@/lib/store';
@@ -154,6 +155,253 @@ describe('deciding on a repeated key', () => {
       'changed',
       'ambiguous',
     ]);
+  });
+
+  it('recalculates currency totals on accept, split, ignore, and undo without float drift', () => {
+    const base = compared();
+    const initial = createDecisionStack(base);
+
+    // Accepting a changed entry moves its amount out of changed totals and into matchedTotal.
+    const accepted = pushDecision(initial, { entryId: 'entry-000003', action: 'accept-left', note: 'approved' });
+    expect(accepted.report.summary.currencyTotals).toEqual([
+      {
+        currency: 'UNSPECIFIED',
+        leftTotal: '2298.000001',
+        rightTotal: '2585.000002',
+        difference: '287.000001',
+        matchedTotal: '2310.000001',
+        changedLeftTotal: '0.00',
+        changedRightTotal: '0.00',
+      },
+    ]);
+    expect(undoDecision(accepted).report.summary.currencyTotals).toEqual(base.summary.currencyTotals);
+
+    // Ignoring leaves currency totals completely unchanged.
+    const ignored = pushDecision(initial, { entryId: 'entry-000003', action: 'ignore', note: '' });
+    expect(ignored.report.summary.currencyTotals).toEqual(base.summary.currencyTotals);
+
+    // Splitting ambiguous groups updates matchedTotal and changed totals, and undo recovers each step.
+    const splitDup = pushDecision(initial, { entryId: 'entry-000004', action: 'mark-matched', note: '' });
+    expect(splitDup.report.summary.currencyTotals[0]).toMatchObject({
+      leftTotal: '2298.000001',
+      rightTotal: '2585.000002',
+      difference: '287.000001',
+      matchedTotal: '2315.00',
+      changedLeftTotal: '0.000001',
+      changedRightTotal: '0.000002',
+    });
+
+    const splitTwo = pushDecision(splitDup, { entryId: 'entry-000005', action: 'accept-left', note: '' });
+    expect(splitTwo.report.summary.currencyTotals[0]).toMatchObject({
+      matchedTotal: '2316.00',
+      changedLeftTotal: '2.000001',
+      changedRightTotal: '3.000002',
+    });
+
+    const acceptSecondTwo = pushDecision(splitTwo, { entryId: 'entry-000005-2', action: 'accept-right', note: '' });
+    expect(acceptSecondTwo.report.summary.currencyTotals[0]).toMatchObject({
+      matchedTotal: '2318.00',
+      changedLeftTotal: '0.000001',
+      changedRightTotal: '0.000002',
+    });
+    expect(undoDecision(acceptSecondTwo).report.summary.currencyTotals).toEqual(splitTwo.report.summary.currencyTotals);
+    expect(undoDecision(splitTwo).report.summary.currencyTotals).toEqual(splitDup.report.summary.currencyTotals);
+    expect(undoDecision(splitDup).report.summary.currencyTotals).toEqual(base.summary.currencyTotals);
+
+    // Exact decimal arithmetic (0.10 + 0.20 = 0.30, never float drift) and differing-currency accept.
+    const mixedReport: ReconcileReport = {
+      version: 1,
+      leftSource: 'l.csv',
+      rightSource: 'r.csv',
+      options: {
+        version: 1,
+        mappings: [
+          { left: 'id', right: 'id', isKey: true, isAmount: false, isDate: false, isCurrency: false, isPhone: false },
+          { left: 'amount', right: 'amount', isKey: false, isAmount: true, isDate: false, isCurrency: false, isPhone: false },
+        ],
+        trim: false,
+        ignoreCase: false,
+        normalizePhone: false,
+        defaultCountryCode: null,
+        dateWindowDays: null,
+        amountTolerance: null,
+        defaultCurrency: 'usd',
+        requireMatchingCurrency: false,
+      },
+      summary: {
+        leftTotalRows: 3,
+        rightTotalRows: 3,
+        leftAccountedRows: 3,
+        rightAccountedRows: 3,
+        matched: 0,
+        changed: 3,
+        leftOnly: 0,
+        rightOnly: 0,
+        ambiguousGroups: 0,
+        ambiguousLeftRows: 0,
+        ambiguousRightRows: 0,
+        invalidLeftRows: 0,
+        invalidRightRows: 0,
+        currencyTotals: [
+          {
+            currency: 'EUR',
+            leftTotal: '0.00',
+            rightTotal: '10.00',
+            difference: '10.00',
+            matchedTotal: '0.00',
+            changedLeftTotal: '0.00',
+            changedRightTotal: '10.00',
+          },
+          {
+            currency: 'USD',
+            leftTotal: '10.30',
+            rightTotal: '0.40',
+            difference: '-9.90',
+            matchedTotal: '0.00',
+            changedLeftTotal: '10.30',
+            changedRightTotal: '0.40',
+          },
+        ],
+      },
+      entries: [
+        {
+          id: 'e-1',
+          status: 'changed',
+          keyValues: ['1'],
+          leftRows: [{ side: 'left', rowIndex: 0, sourceRow: 2, sheet: null }],
+          rightRows: [{ side: 'right', rowIndex: 0, sourceRow: 2, sheet: null }],
+          leftValues: [{ id: '1', amount: '0.10' }],
+          rightValues: [{ id: '1', amount: '0.15' }],
+          diffs: [
+            {
+              leftColumn: 'amount',
+              rightColumn: 'amount',
+              leftValue: '0.10',
+              rightValue: '0.15',
+              reason: 'Amount differs',
+              delta: '0.05',
+            },
+          ],
+          reason: '1 field(s) differ',
+          currency: 'USD',
+          leftAmount: '0.10',
+          rightAmount: '0.15',
+          decision: null,
+        },
+        {
+          id: 'e-2',
+          status: 'changed',
+          keyValues: ['2'],
+          leftRows: [{ side: 'left', rowIndex: 1, sourceRow: 3, sheet: null }],
+          rightRows: [{ side: 'right', rowIndex: 1, sourceRow: 3, sheet: null }],
+          leftValues: [{ id: '2', amount: '0.20' }],
+          rightValues: [{ id: '2', amount: '0.25' }],
+          diffs: [
+            {
+              leftColumn: 'amount',
+              rightColumn: 'amount',
+              leftValue: '0.20',
+              rightValue: '0.25',
+              reason: 'Amount differs',
+              delta: '0.05',
+            },
+          ],
+          reason: '1 field(s) differ',
+          currency: 'USD',
+          leftAmount: '0.20',
+          rightAmount: '0.25',
+          decision: null,
+        },
+        {
+          id: 'e-3',
+          status: 'changed',
+          keyValues: ['3'],
+          leftRows: [{ side: 'left', rowIndex: 2, sourceRow: 4, sheet: null }],
+          rightRows: [{ side: 'right', rowIndex: 2, sourceRow: 4, sheet: null }],
+          leftValues: [{ id: '3', amount: 'USD 10.00' }],
+          rightValues: [{ id: '3', amount: 'EUR 10.00' }],
+          diffs: [
+            {
+              leftColumn: 'amount',
+              rightColumn: 'amount',
+              leftValue: 'USD 10.00',
+              rightValue: 'EUR 10.00',
+              reason: 'Currencies differ',
+              delta: null,
+            },
+          ],
+          reason: '1 field(s) differ',
+          currency: 'USD',
+          leftAmount: '10.00',
+          rightAmount: '10.00',
+          decision: null,
+        },
+      ],
+      warnings: [],
+    };
+    let s = createDecisionStack(mixedReport);
+    s = pushDecision(s, { entryId: 'e-1', action: 'accept-left', note: '' });
+    s = pushDecision(s, { entryId: 'e-2', action: 'accept-left', note: '' });
+    expect(s.report.summary.currencyTotals).toEqual([
+      {
+        currency: 'EUR',
+        leftTotal: '0.00',
+        rightTotal: '10.00',
+        difference: '10.00',
+        matchedTotal: '0.00',
+        changedLeftTotal: '0.00',
+        changedRightTotal: '10.00',
+      },
+      {
+        currency: 'USD',
+        leftTotal: '10.30',
+        rightTotal: '0.40',
+        difference: '-9.90',
+        matchedTotal: '0.30',
+        changedLeftTotal: '10.00',
+        changedRightTotal: '0.00',
+      },
+    ]);
+    // Accepting a differing-currency row clears both buckets' changed totals without mixing currencies.
+    const sAll = pushDecision(s, { entryId: 'e-3', action: 'mark-matched', note: '' });
+    expect(sAll.report.summary.currencyTotals).toEqual([
+      {
+        currency: 'EUR',
+        leftTotal: '0.00',
+        rightTotal: '10.00',
+        difference: '10.00',
+        matchedTotal: '0.00',
+        changedLeftTotal: '0.00',
+        changedRightTotal: '0.00',
+      },
+      {
+        currency: 'USD',
+        leftTotal: '10.30',
+        rightTotal: '0.40',
+        difference: '-9.90',
+        matchedTotal: '10.30',
+        changedLeftTotal: '0.00',
+        changedRightTotal: '0.00',
+      },
+    ]);
+    expect(undoDecision(sAll).report.summary.currencyTotals).toEqual(s.report.summary.currencyTotals);
+  });
+});
+
+describe('totals that follow a review', () => {
+  it('reads amounts and currency codes as the engine does', () => {
+    const shared = JSON.parse(readFileSync('tests/fixtures/data-amounts.json', 'utf8'));
+    expect([...ISO_CODES]).toEqual(shared.codes);
+    for (const { text, value, currency } of shared.amounts) {
+      const read = readAmount(text);
+      expect([text, read && formatAmount(read.value), read?.currency ?? null]).toEqual([text, value, currency]);
+    }
+  });
+
+  it('agrees with the engine before and after a decision', () => {
+    // A decision that settles nothing makes the page count again what the engine counted.
+    const stack = pushDecision(createDecisionStack(compared()), { entryId: 'entry-000001', action: 'mark-matched', note: '' });
+    expect(stack.report.summary.currencyTotals).toEqual(compared().summary.currencyTotals);
   });
 });
 

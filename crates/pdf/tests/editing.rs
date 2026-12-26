@@ -496,6 +496,173 @@ fn turned_pages_and_turned_text() {
     }
 }
 
+/// What an independent program makes of a document.
+fn outside(program: &str, args: &[&str], pdf: &[u8]) -> String {
+    let t = tempfile::tempdir().unwrap();
+    std::fs::write(t.path().join("a.pdf"), pdf).unwrap();
+    let o = std::process::Command::new(program)
+        .args(args)
+        .current_dir(t.path())
+        .output()
+        .unwrap_or_else(|e| panic!("{program}: {e}"));
+    assert!(o.status.success(), "{program}: {}", String::from_utf8_lossy(&o.stderr));
+    String::from_utf8(o.stdout).unwrap()
+}
+const EAST: [&str; 5] = [
+    "請求書 Invoice 2048",
+    "数量 Quantity 12",
+    "合計 Total 4300 円",
+    "한국어 확인 OK",
+    "发票 Ref 77",
+];
+/// A turned page whose lines read upright on screen, in one embedded font for all its scripts. No font for
+/// Chinese, Japanese or Korean comes with the application, so letters of another font stand in for their shapes.
+/// The two-byte codes and the map to characters are those of a real subset, which knows only its own characters.
+fn eastern(turn: i64) -> Doc {
+    let _ = made("writer");
+    let entries = Dictionary::from_iter::<Vec<(&str, Object)>>;
+    let name = |n: &str| Object::Name(n.into());
+    let mut signs: Vec<char> = EAST.concat().chars().chain("税込0123456789".chars()).collect();
+    signs.sort_unstable();
+    signs.dedup();
+    let wide: Vec<char> = signs.iter().copied().filter(|c| !c.is_ascii()).collect();
+    let code = |c: char| match wide.iter().position(|w| *w == c) {
+        Some(i) => 200 + i as u32,
+        // The order of the letters in this font.
+        None => c as u32 - 29,
+    };
+    let mut d = Doc::blank();
+    let p = ff_pdf::pages::blank_page(&mut d, 400.0, 400.0, None).unwrap();
+    d.set_pages(&[p]).unwrap();
+    let program = include_bytes!("../../../assets/fonts/LiberationSans-Regular.ttf").to_vec();
+    let length = program.len() as i64;
+    let file =
+        d.d.add_object(Stream::new(entries(vec![("Length1", length.into())]), program));
+    let about = d.d.add_object(entries(vec![
+        ("Type", name("FontDescriptor")),
+        ("FontName", name("ABCDEF+MadeUpEastern")),
+        ("Flags", 4.into()),
+        (
+            "FontBBox",
+            vec![(-200).into(), (-300).into(), 1200.into(), 1000.into()].into(),
+        ),
+        ("ItalicAngle", 0.into()),
+        ("Ascent", 905.into()),
+        ("Descent", (-212).into()),
+        ("CapHeight", 700.into()),
+        ("StemV", 80.into()),
+        ("FontFile2", file.into()),
+    ]));
+    let system = entries(vec![
+        ("Registry", Object::string_literal("Adobe")),
+        ("Ordering", Object::string_literal("Identity")),
+        ("Supplement", 0.into()),
+    ]);
+    let inner = d.d.add_object(entries(vec![
+        ("Type", name("Font")),
+        ("Subtype", name("CIDFontType2")),
+        ("BaseFont", name("ABCDEF+MadeUpEastern")),
+        ("CIDSystemInfo", system.into()),
+        ("FontDescriptor", about.into()),
+        ("DW", 1000.into()),
+        ("W", vec![3.into(), 97.into(), 550.into()].into()),
+        ("CIDToGIDMap", name("Identity")),
+    ]));
+    let mut map = format!(
+        "begincmap\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n{} beginbfchar\n",
+        signs.len()
+    );
+    for c in &signs {
+        map += &format!("<{:04X}> <{:04X}>\n", code(*c), *c as u32);
+    }
+    map += "endbfchar\nendcmap\n";
+    let map = d.d.add_object(Stream::new(Dictionary::new(), map.into_bytes()));
+    let font = d.d.add_object(entries(vec![
+        ("Type", name("Font")),
+        ("Subtype", name("Type0")),
+        ("BaseFont", name("ABCDEF+MadeUpEastern")),
+        ("Encoding", name("Identity-H")),
+        ("DescendantFonts", vec![inner.into()].into()),
+        ("ToUnicode", map.into()),
+    ]));
+    let mut content = String::new();
+    for (i, line) in EAST.iter().enumerate() {
+        let (x, y) = (60.0, 60.0 + 60.0 * i as f32);
+        let place = match turn {
+            90 => format!("0 1 -1 0 {y} {x}"),
+            270 => format!("0 -1 1 0 {} {}", 400.0 - y, 400.0 - x),
+            _ => format!("1 0 0 1 {x} {}", 400.0 - y),
+        };
+        let hex: String = line.chars().map(|c| format!("{:04X}", code(c))).collect();
+        content += &format!("BT /E1 14 Tf {place} Tm <{hex}> Tj ET\n");
+    }
+    let content = d.d.add_object(Stream::new(Dictionary::new(), content.into_bytes()));
+    let page = d.d.get_object_mut(p).unwrap().as_dict_mut().unwrap();
+    page.set("Contents", content);
+    page.set(
+        "Resources",
+        entries(vec![("Font", entries(vec![("E1", font.into())]).into())]),
+    );
+    page.set("Rotate", turn);
+    Doc::open(&d.save().unwrap(), None).unwrap()
+}
+
+/// The words of the changed line are new, and everything else on the turned page is as it was.
+#[test]
+fn a_line_of_mixed_scripts_changes_alone_on_a_turned_page() {
+    for turn in [0, 90, 270] {
+        let mut d = eastern(turn);
+        let read = |b: &[u8]| {
+            let t = outside("pdftotext", &["-enc", "UTF-8", "-layout", "a.pdf", "-"], b);
+            t.replace('\u{c}', "")
+                .lines()
+                .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+                .filter(|l| !l.is_empty())
+                .collect::<Vec<_>>()
+        };
+        let src = d.save().unwrap();
+        assert_eq!(read(&src), EAST, "{turn}: the page before the change");
+        let was = picture(&mut d);
+        let font = fonts(&d);
+
+        let b = swap(&mut d, "数量 Quantity 12", "税込 Quantity 15", &PLAIN);
+        assert_eq!((b.lines, b.angle.rem_euclid(360.0)), (1, 0.0), "{turn}");
+        assert_eq!(fonts(&d), font, "{turn}: the embedded font stays");
+        let out = d.save().unwrap();
+        let mut want = EAST;
+        want[1] = "税込 Quantity 15";
+        assert_eq!(read(&out), want, "{turn}");
+        assert_eq!(plain(&mut d), want.join(" "), "{turn}");
+        let about = outside("pdfinfo", &["a.pdf"], &out);
+        let kept = about.lines().find_map(|l| l.strip_prefix("Page rot:"));
+        assert_eq!(kept.map(str::trim), Some(turn.to_string().as_str()), "{about}");
+        outside("qpdf", &["--check", "a.pdf"], &out);
+        // Only the strip with the changed line looks different.
+        let now = picture(&mut d);
+        assert!(
+            same_rows(&was, &now, 0, 100) && same_rows(&was, &now, 130, 400),
+            "{turn}"
+        );
+        assert!(!same_rows(&was, &now, 100, 130), "{turn}");
+
+        // A character the subset does not hold is named, and nothing is changed. No other font has it either.
+        let b = block(&d, "合計");
+        let text = b.text.replace("合計", "総計");
+        for substitute in [false, true] {
+            let r = write(&mut d, &b, &text, &Ask { substitute, ..PLAIN });
+            match r {
+                Err(FfError::UnsupportedFont { detail, .. }) => assert!(detail.contains('総'), "{turn}: {detail}"),
+                r => panic!("{turn}: {r:?}"),
+            }
+            assert_eq!(
+                d.save().unwrap(),
+                out,
+                "{turn}: a refused change leaves the document as it was"
+            );
+        }
+    }
+}
+
 #[test]
 fn groups_used_twice_change_once() {
     let mut d = hand(

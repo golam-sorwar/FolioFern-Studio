@@ -4,6 +4,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { nextTick } from 'vue';
 import { unsaved } from '@/lib/store';
 import {
+  isSecretEnvValue,
+  maskLogLine,
   inspectHar,
   generateCodeFromJson,
   compareEnvTexts,
@@ -1047,6 +1049,12 @@ it('matches the shared HAR cases in requests and responses without hiding suppor
     expect(side.slice(masking.secretHeaders.length).map((h) => [h.name, h.value])).toEqual(masking.plainHeaders);
   }
   expect(JSON.stringify(inspectHar(raw, { revealSecrets: true }))).toContain('MARKER');
+});
+
+it('judges shared texts as the engine does', () => {
+  for (const text of masking.secretTexts) expect(isSecretEnvValue(text), text).toBe(true);
+  for (const text of masking.plainTexts) expect(isSecretEnvValue(text), text).toBe(false);
+  for (const text of masking.plainTexts) expect(maskLogLine(text), text).toBe(text);
 });
 
 it('matches the shared env cases and keeps every quoted private line under its original key', () => {

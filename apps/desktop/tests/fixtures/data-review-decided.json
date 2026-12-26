@@ -538,12 +538,12 @@
     "changed": 2,
     "currencyTotals": [
       {
-        "changedLeftTotal": "0.000001",
-        "changedRightTotal": "0.000002",
+        "changedLeftTotal": "2.000001",
+        "changedRightTotal": "3.000002",
         "currency": "UNSPECIFIED",
         "difference": "287.000001",
         "leftTotal": "2298.000001",
-        "matchedTotal": "2310.00",
+        "matchedTotal": "2316.00",
         "rightTotal": "2585.000002"
       }
     ],

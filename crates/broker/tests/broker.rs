@@ -533,11 +533,11 @@ fn merge_protect_unlock_split() {
             let p = e.path();
             if p.is_dir() {
                 todo.push(p)
-            } else if p.file_name().is_some_and(|name| name == "lock") {
-                // Windows denies reads of the exclusive lock. It must contain no bytes.
+            } else if ["lock", "email-sandbox.lock"].iter().any(|name| p.ends_with(name)) {
+                // Windows denies reads of the exclusive locks. They must contain no bytes.
                 assert_eq!(std::fs::metadata(&p).unwrap().len(), 0);
             } else {
-                let b = std::fs::read(&p).unwrap();
+                let b = std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
                 assert!(!b.windows(7).any(|w| w == b"open me"));
             }
         }
@@ -1134,47 +1134,77 @@ fn an_update_keeps_settings_recipes_and_the_list_of_files() {
     }
 }
 
+/// A certificate made for this test, with the password `synthetic`.
+fn identity(dir: &Path) {
+    for args in [
+        "req -x509 -newkey rsa:2048 -nodes -keyout k.pem -out c.pem -days 9 -subj",
+        "pkcs12 -export -inkey k.pem -in c.pem -out id.p12 -passout pass:synthetic",
+    ] {
+        let mut c = std::process::Command::new("openssl");
+        c.args(args.split(' ')).current_dir(dir);
+        if args.ends_with("-subj") {
+            c.arg("/CN=Ada Example");
+        }
+        let o = c.output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    }
+}
+
+/// Stopping in the middle of signing is no failure: nothing is written, and the document stays as it was.
+#[test]
+fn a_stopped_signature_leaves_the_document_and_the_folder_alone() {
+    let a = app();
+    identity(a.dir.path());
+    // Many pages and a very large picture, so that the work is met while it goes on.
+    let mut d = ff_pdf::Doc::open(&document(300), None).unwrap();
+    let mut picture = photo(400, 320);
+    picture.resize(64 << 20, 0);
+    let whole = Area {
+        x: 0.0,
+        y: 100.0,
+        w: 595.0,
+        h: 476.0,
+    };
+    ff_pdf::draw::add_image(&mut d, 0, &whole, &picture, 1.0).unwrap();
+    let before = d.save().unwrap();
+    let pdf = a.file("deed.pdf", &before);
+    let id = a.pick(&[a.path("id.p12")]);
+    let steps = json!([{"op":"sign-pdf","certificate":1,"password":"synthetic","reason":"Agreed","page":1,"area":{"x":50.0,"y":500.0,"w":200.0,"h":60.0}}]);
+    let extra = json!({"combine":true,"destination":{"grant":a.folder()}});
+    let j = a.start(json!([pdf, id]), steps, extra).unwrap();
+    loop {
+        if let Event::Job(e) = a.events.recv_timeout(Duration::from_secs(20)).unwrap() {
+            assert!(!e.item.state.finished(), "signing ended before it was stopped: {e:?}");
+            if e.item.state == JobState::Running && e.item.phase == "sign-pdf" {
+                break;
+            }
+        }
+    }
+    a.call(json!({"do":"cancel","job":j})).unwrap();
+    let s = a.wait(&j);
+    assert_eq!(
+        (s.state, s.items[0].error.clone()),
+        (JobState::Cancelled, Some(FfError::Cancelled))
+    );
+    assert!(s.items[0].outputs.is_empty(), "{s:?}");
+    assert_eq!(a.out(), Vec::<String>::new());
+    assert!(std::fs::read(a.path("deed.pdf")).unwrap() == before);
+
+    // The same request can be made again, and then it is signed.
+    let t = Instant::now();
+    assert_eq!(a.call(json!({"do":"retry","job":j})).unwrap(), 1);
+    assert_eq!(a.wait(&j).state, JobState::Completed);
+    println!("signing takes {:?}", t.elapsed());
+    assert_eq!(a.out().len(), 1);
+    assert!(std::fs::read(a.path("deed.pdf")).unwrap() == before);
+}
+
 /// T04 signatures and T11 archive copies through the whole application.
 #[test]
 fn sign_check_and_archive() {
     let a = app();
     let pdf = a.file("deed.pdf", &document(2));
-    let d = a.dir.path();
-    let ssl = |args: &[&str]| {
-        let o = std::process::Command::new("openssl")
-            .args(args)
-            .current_dir(d)
-            .output()
-            .unwrap();
-        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    };
-    ssl(&[
-        "req",
-        "-x509",
-        "-newkey",
-        "rsa:2048",
-        "-nodes",
-        "-keyout",
-        "k.pem",
-        "-out",
-        "c.pem",
-        "-days",
-        "9",
-        "-subj",
-        "/CN=Ada Example",
-    ]);
-    ssl(&[
-        "pkcs12",
-        "-export",
-        "-inkey",
-        "k.pem",
-        "-in",
-        "c.pem",
-        "-out",
-        "id.p12",
-        "-passout",
-        "pass:synthetic",
-    ]);
+    identity(a.dir.path());
     let id = a.pick(&[a.path("id.p12")]);
     let step = |p: &str| json!([{"op":"sign-pdf","certificate":1,"password":p,"reason":"Agreed","page":1,"area":{"x":50.0,"y":500.0,"w":200.0,"h":60.0}}]);
     let bad = a.job(json!([pdf, id]), step("wrong"), json!({"combine":true}));

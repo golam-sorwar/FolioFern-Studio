@@ -1,6 +1,4 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- Without an Apple certificate the PDF engine carries no team identity, so it could not be loaded otherwise.
-     Remove this once every part is signed by the same team.
-     Audio input lets a screen recording include the microphone, when the person turns that on. -->
+<!-- Audio input lets a screen recording include the microphone, when the person turns that on. -->
 <plist version="1.0"><dict><key>com.apple.security.device.audio-input</key><true/></dict></plist>

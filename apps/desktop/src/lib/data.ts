@@ -1,6 +1,7 @@
 /** Pure data types, column mapping, virtual windowing, and reversible stacks for Data Studio. */
 import type { OpenedFile } from '@/bindings/OpenedFile';
 import type { Warning } from '@/bindings/Warning';
+import { reviewedTotals } from '@/lib/amounts';
 import { call } from '@/lib/bridge';
 
 export type DataSourceKind =
@@ -846,7 +847,6 @@ function recalculateReport(base: ReconcileReport, decisions: ManualDecision[]): 
     ambiguousRightRows: 0,
     invalidLeftRows: 0,
     invalidRightRows: 0,
-    currencyTotals: base.summary.currencyTotals.map((t) => ({ ...t })),
   };
   const entries = base.entries.flatMap((entry) => became.get(entry.id) ?? [{ ...entry, decision: null }]);
   for (const entry of entries) {
@@ -879,6 +879,8 @@ function recalculateReport(base: ReconcileReport, decisions: ManualDecision[]): 
   const paired = summary.matched + summary.changed;
   summary.leftAccountedRows = paired + summary.leftOnly + summary.ambiguousLeftRows + summary.invalidLeftRows;
   summary.rightAccountedRows = paired + summary.rightOnly + summary.ambiguousRightRows + summary.invalidRightRows;
+
+  summary.currencyTotals = reviewedTotals(base, entries);
 
   return { ...base, summary, entries };
 }

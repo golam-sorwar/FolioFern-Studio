@@ -24,6 +24,7 @@ import {
   filterLogEntries,
   foldRepeatedEvents,
   inspectJwtDetailed,
+  maskedMessage,
   maskWithCustomKeys,
   maskedEventJson,
   parseLogEntries,
@@ -386,6 +387,14 @@ async function scan(action: 'previous' | 'next' | 'find' | 'report' | 'first') {
     while (id === scanId) {
       const data = await readSection(f, at, current.encoding);
       if (id !== scanId) return;
+      if (data.total !== current.total) {
+        status.value = 'The file changed while reading. Reopen it to retry.';
+        return;
+      }
+      if (data.next <= at.offset && data.next < data.total) {
+        status.value = 'Could not advance in this file. Reopen it to retry.';
+        return;
+      }
       progress.value = data.next;
       if (action !== 'report') history.push(at);
       if (action === 'next' || action === 'previous' || action === 'first') {
@@ -875,13 +884,13 @@ defineExpose({
                   {{ ev.severity }}
                 </span>
                 <span class="ev-line">L{{ ev.lineStart }}</span>
-                <span class="ev-msg">{{ maskWithCustomKeys(ev.message, customSecretKeys, revealSecrets) }}</span>
+                <span class="ev-msg">{{ maskedMessage(ev, customSecretKeys, revealSecrets) }}</span>
               </button>
             </template>
             <template v-else>
               <div v-for="g in foldedLogs.slice(logStart, logStart + logPageSize)" :key="g.key" class="event-row">
                 <span class="dt-chip warn">×{{ g.count }}</span>
-                <span class="ev-msg">{{ maskWithCustomKeys(g.message, customSecretKeys, revealSecrets) }}</span>
+                <span class="ev-msg">{{ maskedMessage(g.events[0]!, customSecretKeys, revealSecrets) }}</span>
               </div>
             </template>
           </div>

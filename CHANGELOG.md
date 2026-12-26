@@ -12,35 +12,22 @@
 - Everyday guides and technical pages are separate, each with its own menu. File limits and what QuireHut can't do yet are explained in plain words.
 - Choose an installer for your computer, preview the desktop tools and follow step-by-step guides for common file tasks.
 
-## Application · Unreleased
+## 1.0.0 · First stable release
 
-- Read large logs in sections, search ahead and save a masked report across the whole file. Open and convert UTF-16, Windows-1252 and ISO-8859-1 text without silently replacing characters.
-- Export batches of QR, EAN-13 or Code 128 labels as a printable PDF. Preview the layout, choose A4, Letter or custom paper, skip used slots and review exclusions before saving.
-
-- Switch between related text tools and diagnostic views while keeping separate drafts. Build text transformations, generate UUIDs, preview schedules and compare recorded requests.
-- Ordinary log and settings reports keep recognised secrets masked after a temporary reveal. Review unverified expiry times in seconds without losing your earlier input.
-- Preview HTML at two widths, check color contrast and gradients, read codes from PNG or JPEG pictures and check a list of labels.
-
-- Every Developer Tool, including Email Sandbox, can fill the window. Restore the workspace without losing your input or the email you were reading. The separate Hide panel button is gone.
-- **JSON Studio** joins Structured Data and Code from JSON. Inspect a tree, graph or table, review fixes, compare documents, convert formats and generate models without pasting the same data again.
-
-- Bars of tools show an icon beside each name in a large window, and icons alone when the window is too narrow for every name. Hold the pointer over an icon to read its name.
-- The names of buttons and tabs use a lighter, calmer weight in every tool.
-- A pin icon on each card in All tools adds the tool to the sidebar or takes it out. Every card has the same space above and below its name.
-- The Email Sandbox has a clearer list and reader. Each scrolls by itself, the email fits its pane, and attached files are listed below it. Star and delete are in the opened email. **Select emails** shows boxes for comparing or changing several. The extra filters and conversation grouping are no longer on this screen.
-- Links and buttons in a captured email are copy-only and never open externally. A link that shows another address than it points to warns before copying.
-- Attached files open in a large viewer that fits the whole picture or PDF page to the window.
-- **Spam analysis** scores email using bundled Apache SpamAssassin rules and suggests improvements. It runs locally without online blacklist checks.
-- **HTML checks** shows which parts of an email common mail apps don't support, and on which lines. **Headers** shows the SMTP transaction and marks Bcc recipients.
-
-## 0.6.1 · Financial accuracy and post-release fixes
-
-- Keep ambiguous currency signs such as `$` in their own totals bucket instead of folding them into a default currency like `EUR`, enforce `requireMatchingCurrency` for inline currency tokens, and report mixed, ambiguous or unlabeled currencies in Data Studio and `quirehut-cli data`.
-- Apply least-privilege macOS entitlements per executable when packaging so only the desktop app keeps microphone access and only unsigned `quirehut-worker` builds allow loading `libpdfium.dylib`.
-- Mask standard and custom IP headers such as `X-Upstream-IP` and `X-Forwarded-For` in `quirehut-cli har`.
-- Report actual written ICO dimensions in conversion facts, exit cleanly on broken stdout pipes in `quirehut-cli languages`, broaden the top-level `quirehut-cli --help` summary, and note in `quirehut-cli ask --help` that `.md` is appended when omitted.
-- Show `PDF` as the macOS document type name, print `hdiutil attach` error details when `packaging/install-mac.sh` cannot open a disk image, and drop the standalone "Every change" link line from the plain-text notes in `latest.json`.
-- Update version references and align update-verification wording across help, release notes and known limits.
+- Logs and masked reports hide the whole value after a secret name, also in JSON inside JSON, lines that were cut off, values containing bullet characters and names you add yourself. Dates and long numbers stay readable. Very long lines and private-use characters no longer block or break the window.
+- Cancelling or failing a JPG or WebP screenshot export keeps the capture unsaved and preserves its cached copy. Saving a recovered partial recording keeps its original segments available for another try.
+- Data Studio keeps ambiguous currency signs such as `$` in their own totals bucket instead of folding them into a default currency like `EUR`, enforces `requireMatchingCurrency` for inline currency tokens, never adds up different currencies in a repeated key, treats `usd` and `USD` as one currency and updates currency totals after each review decision.
+- JSON Studio joins Structured Data and Code from JSON. Inspect a tree, graph or table, review fixes, compare documents, convert formats and generate models without pasting the same data again. Keeps line breaks inside CSV cells, converts larger CSV files to JSON, follows the chosen layout and always shows the result of your latest edit.
+- The Email Sandbox has a clearer list and reader, copy-only links with mismatch warnings, a full attachment viewer, local SpamAssassin scoring and HTML client checks. Answers a sender whose message has a line over 2 MiB with error 500, reads Windows-1252 characters such as € and curly quotes, and writes RFC 4155 dates when exporting a mailbox.
+- Read large logs in sections, search ahead and save a masked report across the whole file. Keeps stack traces with blank lines together and stops with a message if the file changes. Open and convert UTF-16, Windows-1252 and ISO-8859-1 text without silently replacing characters.
+- Export batches of QR, EAN-13 or Code 128 labels as a printable PDF on A4, Letter or custom paper, skip used slots and review exclusions before saving. Read codes from PNG or JPEG pictures, preview HTML at two widths, and check color contrast and gradients.
+- Every Developer Tool, including Email Sandbox, can fill the window and restore without losing your draft. Switch between related text tools and diagnostic views while keeping separate drafts; ordinary log and settings reports keep recognised secrets masked after a temporary reveal.
+- Markdown saved with its files no longer names folders of your computer, and a file that is both linked and drawn in a chart is found.
+- **Markdown: next view** has a shortcut of its own, Alt+Shift+V (⌥⇧V on a Mac). Shortcuts with Option now work on a Mac when the key would type a symbol.
+- Bars of tools show an icon beside each name in a large window and icons alone when narrow; button and tab labels use a calmer weight; every card in All tools has a pin icon and uniform vertical spacing.
+- Apply least-privilege macOS entitlements per executable when packaging without overwriting Developer ID signatures, show `PDF` as the macOS document type name, and print `hdiutil attach` error details on disk-image failures.
+- Mask standard and custom IP headers such as `X-Upstream-IP` and `X-Forwarded-For` in `quirehut-cli har`, report actual written ICO dimensions, exit cleanly on broken stdout pipes in `quirehut-cli languages`, broaden `quirehut-cli --help` and clarify `.md` naming in `quirehut-cli ask --help`.
+- Drop the standalone "Every change" link line from plain-text notes in `latest.json` and promote accepted drafts without rebuilding.
 
 ## 0.6.0 · Finding tools and protecting work
 

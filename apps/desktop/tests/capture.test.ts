@@ -1202,6 +1202,73 @@ describe('the page', () => {
     expect(at(w, 'take-take3').text()).toContain('unsaved');
     w.unmount();
   });
+
+  it('keeps a screenshot unsaved and preserves its cache when JPG export is cancelled', async () => {
+    bridge.call.mockImplementation(async (name: string) => {
+      if (name === 'open') return { session: 's1', info: { type: 'image' }, warnings: [] };
+      if (name === 'pickSave') return null;
+      return [];
+    });
+    const sink = store();
+    const w = page(world().host, sink);
+    await go(w, 'Screenshot');
+    const formatSelect = w.findAll('select').find((s) => s.html().includes('jpeg'));
+    expect(formatSelect).toBeDefined();
+    await formatSelect!.setValue('jpeg');
+    await at(w, 'take-picture').trigger('click');
+    await settle();
+
+    await at(w, 'save-picture').trigger('click');
+    await settle();
+
+    expect(bridge.call).toHaveBeenCalledWith('pickSave', expect.objectContaining({ name: expect.stringMatching(/\.jpg$/) }));
+    expect(unsaved.get('c')?.()).toBe(true);
+    w.unmount();
+    expect(sink.drop).not.toHaveBeenCalledWith('take1');
+  });
+
+  it('keeps preserved recovery segments when saving a recovered partial recording', async () => {
+    const partialEntry: TakeEntry = {
+      take: 'take-partial-1',
+      kind: 'recording',
+      made: 'webm',
+      status: 'partial',
+      createdAt: 1,
+      bytes: 128,
+      segments: 2,
+      durationMs: 4000,
+      width: 320,
+      height: 180,
+      label: 'Partial recording',
+      bookmarks: [],
+    };
+    const sink = {
+      ...store(),
+      list: vi.fn(async () => [partialEntry]),
+      recover: vi.fn(async () => ({ take: 'take-partial-1', file: picture('recording-partial.webm', 'take-partial-1') })),
+    };
+    const w = page(world().host, sink);
+    await settle();
+    await at(w, 'recent-toggle').trigger('click');
+    await settle();
+    await button(w, 'Recover').trigger('click');
+    await settle();
+    await at(w, 'recent-toggle').trigger('click');
+    await settle();
+
+    const row = at(w, 'take-take-partial-1');
+    expect(row.exists()).toBe(true);
+    await row
+      .findAll('button')
+      .find((b) => b.text() === 'Save…')!
+      .trigger('click');
+    await settle();
+
+    expect(sink.saved).toContain('take-partial-1');
+    expect(row.text()).toContain('partial');
+    w.unmount();
+    expect(sink.drop).not.toHaveBeenCalledWith('take-partial-1');
+  });
 });
 
 describe('guided scrolling screenshot stitcher', () => {

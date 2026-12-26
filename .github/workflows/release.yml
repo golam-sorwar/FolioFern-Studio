@@ -8,45 +8,100 @@ on:
         type: boolean
         default: false
       draft:
-        description: Create a draft only (leave Publish unchecked)
+        description: Create a private draft only (leave Publish unchecked)
         type: boolean
         default: false
       publish:
-        description: Publish a new version from main after all checks pass (includes draft creation)
+        description: Promote an accepted draft run without rebuilding (leave Draft unchecked)
         type: boolean
         default: false
+      promote_run_id:
+        description: 'promote_run_id — Draft release workflow run ID to promote (required when Publish is checked)'
+        type: string
+        default: ''
+      promote_run_attempt:
+        description: 'promote_run_attempt — Draft release workflow run attempt to promote (required when Publish is checked)'
+        type: string
+        default: ''
+      promote_sha:
+        description: 'promote_sha — Full 40-char commit SHA of the accepted draft and current main (required when Publish is checked)'
+        type: string
+        default: ''
+      promote_draft_id:
+        description: 'promote_draft_id — Numeric draft release ID from the draft summary (required when Publish is checked)'
+        type: string
+        default: ''
+      promote_manifest_sha256:
+        description: 'promote_manifest_sha256 — SHA-256 of SHA256SUMS.txt from the accepted draft (required when Publish is checked)'
+        type: string
+        default: ''
 permissions:
   contents: read
 # Files of a run are kept for 7 days. Published files belong to the release and stay.
-# A newer trial build replaces an older one. A build for a draft is never stopped, also not by a trial.
+# Trials, drafts and promotions never cancel each other; only a newer trial replaces an older trial.
+# The two jobs that write to a release share the group release-write on every branch, so that no draft
+# can replace files while another run publishes them.
 concurrency:
-  group: release-${{ github.ref }}-${{ (inputs.draft || inputs.publish) && 'draft' || inputs.intel && 'trial-intel' || 'trial' }}
+  group: release-${{ github.ref }}-${{ inputs.publish && 'promote' || inputs.draft && 'draft' || inputs.intel && 'trial-intel' || 'trial' }}
   cancel-in-progress: ${{ !inputs.draft && !inputs.publish }}
 env:
   RUSTUP_TOOLCHAIN: 1.100.1
 jobs:
   plan:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: read
       actions: read
     steps:
       - name: Show the selected release mode
-        run: echo "### ${{ inputs.publish && 'Publish after CI and all installer checks' || inputs.draft && 'Draft only, publication skipped' || inputs.intel && 'Trial including Intel Mac' || 'Trial without Intel Mac' }}" >> "$GITHUB_STEP_SUMMARY"
+        run: echo "### ${{ inputs.publish && 'Promote an accepted draft without rebuilding' || inputs.draft && 'Draft only, publication skipped' || inputs.intel && 'Trial including Intel Mac' || 'Trial without Intel Mac' }}" >> "$GITHUB_STEP_SUMMARY"
+      - name: Validate release inputs
+        env:
+          INPUT_DRAFT: ${{ inputs.draft }}
+          INPUT_PUBLISH: ${{ inputs.publish }}
+          PROMOTE_RUN_ID: ${{ inputs.promote_run_id }}
+          PROMOTE_RUN_ATTEMPT: ${{ inputs.promote_run_attempt }}
+          PROMOTE_SHA: ${{ inputs.promote_sha }}
+          PROMOTE_DRAFT_ID: ${{ inputs.promote_draft_id }}
+          PROMOTE_MANIFEST_SHA256: ${{ inputs.promote_manifest_sha256 }}
+        run: |
+          set -euo pipefail
+          if [[ "$INPUT_DRAFT" == true && "$INPUT_PUBLISH" == true ]]; then
+            echo "::error::Draft and Publish cannot both be checked. Create a draft first, review it, then promote it."
+            exit 1
+          fi
+          if [[ "$INPUT_PUBLISH" == true ]]; then
+            [[ "$PROMOTE_RUN_ID" =~ ^[1-9][0-9]*$ ]] || { echo "::error::promote_run_id must be a positive integer run ID."; exit 1; }
+            [[ "$PROMOTE_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || { echo "::error::promote_run_attempt must be a positive integer attempt number."; exit 1; }
+            [[ "$PROMOTE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::promote_sha must be a full 40-character lowercase hex commit SHA."; exit 1; }
+            [[ "$PROMOTE_DRAFT_ID" =~ ^[1-9][0-9]*$ ]] || { echo "::error::promote_draft_id must be a positive integer release ID."; exit 1; }
+            [[ "$PROMOTE_MANIFEST_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::promote_manifest_sha256 must be a 64-character lowercase hex SHA-256 digest."; exit 1; }
+          elif [[ -n "$PROMOTE_RUN_ID$PROMOTE_RUN_ATTEMPT$PROMOTE_SHA$PROMOTE_DRAFT_ID$PROMOTE_MANIFEST_SHA256" ]]; then
+            echo "::error::Promotion inputs may only be set when Publish is checked."
+            exit 1
+          fi
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
       - name: Exercise publishing checks offline
         run: bash scripts/test-publish.sh
-      - name: Check release version before starting the builds
+      - name: Check release preconditions before continuing
         if: inputs.draft || inputs.publish
         run: scripts/publish.sh ${{ inputs.publish && '--check-publish' || '--check-draft' }}
         env:
           GH_TOKEN: ${{ github.token }}
+          PROMOTE_RUN_ID: ${{ inputs.promote_run_id }}
+          PROMOTE_RUN_ATTEMPT: ${{ inputs.promote_run_attempt }}
+          PROMOTE_SHA: ${{ inputs.promote_sha }}
+          PROMOTE_DRAFT_ID: ${{ inputs.promote_draft_id }}
+          PROMOTE_MANIFEST_SHA256: ${{ inputs.promote_manifest_sha256 }}
   # The media engine for Windows is built on Linux. The other systems build their own below. Its sources
   # are published beside the installers, as its licence asks.
   media:
+    if: ${{ !inputs.publish }}
     needs: plan
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -80,6 +135,7 @@ jobs:
           retention-days: 7
   # Windows waits for its media engine. The others don't, since Mac machines are often queued for.
   build:
+    if: ${{ !inputs.publish }}
     needs: plan
     strategy:
       fail-fast: false
@@ -88,6 +144,7 @@ jobs:
           - { os: ubuntu-24.04, name: linux-x64 }
           - { os: macos-15, name: macos-apple-silicon }
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
     defaults: &defaults
       run:
         shell: bash
@@ -96,7 +153,10 @@ jobs:
       - uses: pnpm/action-setup@v6
         with: { version: 12 }
       - uses: actions/setup-node@v7
-        with: { node-version: 26 }
+        with:
+          node-version: 26
+          cache: pnpm
+          cache-dependency-path: apps/desktop/pnpm-lock.yaml
       - if: runner.os == 'Linux'
         run: sudo apt-get -o Acquire::Retries=3 update && sudo apt-get -o Acquire::Retries=3 install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libheif-dev nasm meson ninja-build pkgconf xvfb python3-gi gir1.2-gtk-3.0
       - if: runner.os == 'Windows'
@@ -281,33 +341,39 @@ jobs:
           retention-days: 7
   build-intel:
     needs: plan
-    if: inputs.intel || inputs.draft || inputs.publish
+    if: ${{ !inputs.publish && (inputs.intel || inputs.draft) }}
     strategy:
       matrix:
         include:
           - { os: macos-15-intel, name: macos-intel }
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
     defaults: *defaults
     steps: *steps
   build-windows:
+    if: ${{ !inputs.publish }}
     needs: media
     strategy:
       matrix:
         include:
           - { os: windows-2022, name: windows-x64 }
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
     defaults: *defaults
     steps: *steps
 
-  # The owner looks at the draft and publishes it on GitHub, which also creates the version tag.
+  # The owner looks at the draft, then promotes that exact run without rebuilding.
   draft:
-    if: inputs.draft || inputs.publish
+    if: ${{ inputs.draft && !inputs.publish }}
     needs: [media, build, build-intel, build-windows]
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency: { group: release-write, cancel-in-progress: false }
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v7
+        with: { persist-credentials: false }
       - uses: actions/download-artifact@v8
         with: { pattern: installer-*, path: all, merge-multiple: true }
       - name: Require the Intel Mac installer
@@ -317,42 +383,173 @@ jobs:
       - run: cd all && export LC_ALL=C && sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt
       - name: Make the draft, or replace an earlier one
         run: |
+          set -euo pipefail
+          scripts/publish.sh --check-draft
           tag="v$(jq -r .version apps/desktop/package.json)"
           title="QuireHut ${tag#v}"
           # GitHub refuses a release for a commit that no branch leads to when workflow files are in question.
           if [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)" != "$GITHUB_SHA" ]; then
-            echo "::warning::$GITHUB_REF_NAME has moved on. If GitHub refuses the draft, push a branch work/release-${tag#v} at $GITHUB_SHA and run this job again."
+            echo "::warning::$GITHUB_REF_NAME has moved on. If GitHub refuses the draft, push a branch work/release-${tag#v} at $GITHUB_SHA and run this job again. A draft for a commit that is no longer the tip of main cannot be promoted."
           fi
-          state=$(gh release list --limit 100 --json tagName,isDraft --jq ".[] | select(.tagName == \"$tag\") | .isDraft")
-          if [ "$state" = false ]; then
+          states=$(gh release list --limit 100 --json tagName,isDraft --jq ".[] | select(.tagName == \"$tag\") | .isDraft")
+          count=$(printf '%s\n' "$states" | grep -c . || true)
+          if (( count > 1 )); then
+            echo "::error::More than one release exists for $tag. Remove the extra draft before continuing."
+            exit 1
+          elif [ "$states" = false ]; then
             echo "::error::$tag is already published, and its files are never replaced."
             exit 1
-          elif [ "$state" = true ]; then
+          elif [ "$states" = true ]; then
             gh release upload "$tag" all/* --clobber
             gh release edit "$tag" --draft --target "$GITHUB_SHA" --title "$title" --notes-file docs/release-notes.md
           else
             gh release create "$tag" --draft --target "$GITHUB_SHA" --title "$title" --notes-file docs/release-notes.md all/*
           fi
+          draft_id=$(gh release view "$tag" --json databaseId --jq .databaseId)
+          manifest_sha=$(sha256sum all/SHA256SUMS.txt | awk '{print $1}')
+          {
+            echo "### Draft ready for review: $tag"
+            echo "- \`promote_run_id\`: \`$GITHUB_RUN_ID\`"
+            echo "- \`promote_run_attempt\`: \`$GITHUB_RUN_ATTEMPT\`"
+            echo "- \`promote_sha\`: \`$GITHUB_SHA\`"
+            echo "- \`promote_draft_id\`: \`$draft_id\`"
+            echo "- \`promote_manifest_sha256\`: \`$manifest_sha\`"
+          } >> "$GITHUB_STEP_SUMMARY"
         env:
           GH_TOKEN: ${{ github.token }}
-  # Only an explicit publish request can make the draft public.
+  # Promotion-only: never rebuilds, re-signs, creates a draft or uploads replacements.
   publish:
-    if: inputs.publish
-    needs: draft
+    if: ${{ inputs.publish }}
+    needs: [plan]
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    concurrency: { group: release-write, cancel-in-progress: false }
     permissions:
       contents: write
       actions: read
+    env:
+      LC_ALL: C
+      PROMOTE_RUN_ID: ${{ inputs.promote_run_id }}
+      PROMOTE_RUN_ATTEMPT: ${{ inputs.promote_run_attempt }}
+      PROMOTE_SHA: ${{ inputs.promote_sha }}
+      PROMOTE_DRAFT_ID: ${{ inputs.promote_draft_id }}
+      PROMOTE_MANIFEST_SHA256: ${{ inputs.promote_manifest_sha256 }}
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
-        with: { pattern: installer-*, path: all, merge-multiple: true }
-      - name: Require the Intel Mac installer
-        run: test -s all/QuireHut-macos-intel.dmg
-      - name: Generate the signed-release manifest before checksums
-        run: node scripts/updates.mjs all
-      - run: cd all && export LC_ALL=C && sha256sum -- * > SHA256SUMS.txt
-      - run: scripts/publish.sh all
+        with: { persist-credentials: false }
+      - name: Verify promotion target and draft run metadata before downloading
         env:
           GH_TOKEN: ${{ github.token }}
-          LC_ALL: C
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == refs/heads/main ]] || { echo "::error::Only the main branch is published."; exit 1; }
+          [[ "$GITHUB_REPOSITORY" == "golam-sorwar/QuireHut" ]] || { echo "::error::Unexpected repository: $GITHUB_REPOSITORY."; exit 1; }
+          [[ "$PROMOTE_RUN_ID" =~ ^[1-9][0-9]*$ ]] || { echo "::error::Invalid promote_run_id."; exit 1; }
+          [[ "$PROMOTE_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || { echo "::error::Invalid promote_run_attempt."; exit 1; }
+          [[ "$PROMOTE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Invalid promote_sha."; exit 1; }
+          [[ "$PROMOTE_DRAFT_ID" =~ ^[1-9][0-9]*$ ]] || { echo "::error::Invalid promote_draft_id."; exit 1; }
+          [[ "$PROMOTE_MANIFEST_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Invalid promote_manifest_sha256."; exit 1; }
+          [[ "$GITHUB_SHA" == "$PROMOTE_SHA" ]] || { echo "::error::Workflow SHA ($GITHUB_SHA) does not match promote_sha ($PROMOTE_SHA)."; exit 1; }
+          scripts/publish.sh --check-publish
+      - name: Download exact installer artifacts from the accepted draft run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p all
+          artifacts_json=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PROMOTE_RUN_ID/artifacts?per_page=100")
+          total=$(jq -r '.total_count // (.artifacts | length)' <<< "$artifacts_json")
+          (( total <= 100 )) || { echo "::error::Run $PROMOTE_RUN_ID returned more than 100 artifacts."; exit 1; }
+          required_artifacts=(
+            "installer-media-source"
+            "installer-linux-x64"
+            "installer-macos-apple-silicon"
+            "installer-macos-intel"
+            "installer-windows-x64"
+          )
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          for name in "${required_artifacts[@]}"; do
+            count=$(jq -r --arg name "$name" '[.artifacts[] | select(.name == $name)] | length' <<< "$artifacts_json")
+            [[ "$count" == 1 ]] || { echo "::error::Expected exactly 1 artifact named $name in run $PROMOTE_RUN_ID, found $count."; exit 1; }
+            expired=$(jq -r --arg name "$name" '.artifacts[] | select(.name == $name) | .expired' <<< "$artifacts_json")
+            [[ "$expired" == false ]] || { echo "::error::Artifact $name in run $PROMOTE_RUN_ID has expired."; exit 1; }
+            id=$(jq -r --arg name "$name" '.artifacts[] | select(.name == $name) | .id' <<< "$artifacts_json")
+            [[ "$id" =~ ^[1-9][0-9]*$ ]] || { echo "::error::Invalid artifact ID for $name."; exit 1; }
+            zip="$tmp/$name.zip"
+            dest="$tmp/$name"
+            mkdir -p "$dest"
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$zip"
+            python3 - "$zip" "$dest" <<'PY'
+          import os, stat, sys, zipfile
+          zip_path, dest = sys.argv[1], sys.argv[2]
+          with zipfile.ZipFile(zip_path) as zf:
+              entries = zf.infolist()
+              if not entries:
+                  raise SystemExit(f"Artifact zip is empty: {zip_path}")
+              for info in entries:
+                  mode = info.external_attr >> 16
+                  if info.is_dir() or stat.S_ISLNK(mode):
+                      raise SystemExit(f"Unexpected directory or symlink in artifact: {info.filename}")
+                  if "/" in info.filename or "\\" in info.filename or info.filename.startswith(".") or info.filename == "":
+                      raise SystemExit(f"Unexpected path in artifact: {info.filename}")
+                  target = os.path.join(dest, info.filename)
+                  if os.path.exists(target):
+                      raise SystemExit(f"Duplicate file in artifact: {info.filename}")
+                  with zf.open(info) as src, open(target, "wb") as out:
+                      while chunk := src.read(1024 * 1024):
+                          out.write(chunk)
+          PY
+            for f in "$dest"/*; do
+              [[ -f "$f" ]] || { echo "::error::Artifact $name extracted no regular files."; exit 1; }
+              base=$(basename "$f")
+              [[ ! -e "all/$base" ]] || { echo "::error::Duplicate file $base across artifacts."; exit 1; }
+              mv "$f" "all/$base"
+            done
+          done
+      - name: Require the Intel Mac installer
+        run: test -s all/QuireHut-macos-intel.dmg
+      - name: Verify updater signatures against the pinned public key
+        run: |
+          set -euo pipefail
+          assets=(
+            "all/QuireHut-macos-apple-silicon.app.tar.gz"
+            "all/QuireHut-macos-intel.app.tar.gz"
+            "all/QuireHut-windows-x64-setup.exe"
+            "all/QuireHut-linux-x64.AppImage"
+            "all/QuireHut-linux-x64.deb"
+          )
+          for asset in "${assets[@]}"; do
+            test -s "$asset"
+            test -s "$asset.sig"
+            node --input-type=module - "$asset" <<'NODE'
+          import { createHash, verify } from 'node:crypto';
+          import { createReadStream, readFileSync } from 'node:fs';
+          const asset = process.argv[2];
+          const config = JSON.parse(readFileSync('apps/desktop/src-tauri/tauri.conf.json'));
+          const decode = s => Buffer.from(s, 'base64');
+          const lines = s => decode(s).toString().split(/\r?\n/);
+          const pub = decode(lines(config.plugins.updater.pubkey)[1]);
+          const [, record, comment, seal] = lines(readFileSync(asset + '.sig', 'utf8'));
+          const signature = decode(record);
+          const key = { key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), pub.subarray(10)]), type: 'spki', format: 'der' };
+          const hash = createHash('blake2b512');
+          for await (const bytes of createReadStream(asset)) hash.update(bytes);
+          const signed = Buffer.concat([signature.subarray(10), Buffer.from(comment.replace(/^trusted comment: /, ''))]);
+          if (signature.toString('ascii', 0, 2) !== 'ED' || !pub.subarray(2, 10).equals(signature.subarray(2, 10)) ||
+              !verify(null, hash.digest(), key, signature.subarray(10)) || !verify(null, signed, key, decode(seal))) {
+            throw new Error('Updater signature does not match the QuireHut public key');
+          }
+          NODE
+          done
+      - name: Reconstruct signed-release manifest and checksums
+        run: |
+          set -euo pipefail
+          node scripts/updates.mjs all
+          (cd all && export LC_ALL=C && sha256sum -- * > SHA256SUMS.txt)
+          actual_sha=$(sha256sum all/SHA256SUMS.txt | awk '{print $1}')
+          [[ "$actual_sha" == "$PROMOTE_MANIFEST_SHA256" ]] || { echo "::error::Reconstructed SHA256SUMS.txt digest ($actual_sha) does not match promote_manifest_sha256 ($PROMOTE_MANIFEST_SHA256)."; exit 1; }
+      - name: Verify draft contents and promote without rebuilding
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/publish.sh all

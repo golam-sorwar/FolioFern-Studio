@@ -6,7 +6,7 @@
   "component": {
    "type": "application",
    "name": "QuireHut",
-   "version": "0.6.1"
+   "version": "1.0.0"
   }
  },
  "components": [

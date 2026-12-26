@@ -141,16 +141,27 @@ export function parseLogEntries(raw: string, customSensitiveKeys: readonly strin
 }
 
 export function maskWithCustomKeys(text: string, customKeys: readonly string[], reveal = false): string {
-  if (reveal || !text) return text;
-  let masked = maskLogLine(text, false);
-  for (const rawKey of customKeys) {
-    const key = rawKey.trim();
-    if (!key) continue;
-    const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const re = new RegExp(`(${escaped}\\s*[:=]\\s*)("[^"]*"|'[^']*'|[^\\s&;,<>)"']+)`, 'gi');
-    masked = masked.replace(re, `$1${MASKED_SECRET}`);
+  return maskLogLine(text, reveal, customKeys.map((key) => key.trim()).filter(Boolean));
+}
+
+/** Masks a part of an event that was taken out of a JSON line, where its own name could be a hidden one. */
+function maskField(ev: ParsedLogEvent, names: readonly string[], value: string, customKeys: readonly string[]): string {
+  const from = names.find((name) => ev.jsonFields?.[name] !== undefined && ev.jsonFields[name] !== null);
+  const line = from ? JSON.stringify({ [from]: value }) : value;
+  const masked = maskWithCustomKeys(line, customKeys);
+  if (!from) return masked;
+  try {
+    const parsed = JSON.parse(masked) as Record<string, unknown>;
+    const first = Object.values(parsed)[0];
+    return first === undefined ? MASKED_SECRET : String(first);
+  } catch {
+    // Whole-line fallback masking (e.g. sentinel characters with a secret) returns MASKED_SECRET directly.
+    return MASKED_SECRET;
   }
-  return masked;
+}
+
+export function maskedMessage(ev: ParsedLogEvent, customKeys: readonly string[], reveal = false): string {
+  return reveal ? ev.message : maskField(ev, ['message', 'msg', 'error'], ev.message, customKeys);
 }
 
 export interface LogFilterOptions {
@@ -233,9 +244,9 @@ export function foldRepeatedEvents(events: readonly ParsedLogEvent[]): FoldedLog
 export function maskedEventJson(ev: ParsedLogEvent, customKeys: readonly string[] = []): string {
   const obj = {
     lines: `${ev.lineStart}${ev.lineEnd !== ev.lineStart ? `-${ev.lineEnd}` : ''}`,
-    timestamp: ev.timestamp,
+    timestamp: ev.timestamp && maskField(ev, ['timestamp', 'time', 'ts', '@timestamp'], ev.timestamp, customKeys),
     severity: ev.severity,
-    message: maskWithCustomKeys(ev.message, customKeys, false),
+    message: maskedMessage(ev, customKeys),
     raw: ev.rawLines.map((l) => maskWithCustomKeys(l, customKeys, false)),
     ...(ev.truncatedStack ? { truncatedStack: true } : {}),
   };

@@ -183,10 +183,30 @@ fn charset(headers: &[(String, String)]) -> Option<String> {
     header(headers, "Content-Type").and_then(|v| param(v, "charset"))
 }
 
+/// Windows-1252 mapping for bytes `0x80..=0x9F`; undefined slots map to U+FFFD.
+const CP1252_HIGH: [char; 32] = [
+    '\u{20AC}', '\u{FFFD}', '\u{201A}', '\u{0192}', '\u{201E}', '\u{2026}', '\u{2020}', '\u{2021}', '\u{02C6}',
+    '\u{2030}', '\u{0160}', '\u{2039}', '\u{0152}', '\u{FFFD}', '\u{017D}', '\u{FFFD}', '\u{FFFD}', '\u{2018}',
+    '\u{2019}', '\u{201C}', '\u{201D}', '\u{2022}', '\u{2013}', '\u{2014}', '\u{02DC}', '\u{2122}', '\u{0161}',
+    '\u{203A}', '\u{0153}', '\u{FFFD}', '\u{017E}', '\u{0178}',
+];
+
 fn decode_bytes(bytes: &[u8], charset: Option<&str>) -> String {
-    let cs = charset.unwrap_or("utf-8").to_ascii_lowercase();
-    if cs.contains("latin") || cs.contains("iso-8859-1") || cs.contains("windows-1252") || cs.contains("cp1252") {
-        return bytes.iter().map(|b| *b as char).collect();
+    let cs = charset.unwrap_or("utf-8").trim().to_ascii_lowercase();
+    if cs.contains("windows-1252") || cs.contains("cp1252") || cs == "win-1252" || cs == "1252" {
+        return bytes
+            .iter()
+            .map(|&b| {
+                if (0x80..=0x9F).contains(&b) {
+                    CP1252_HIGH[(b - 0x80) as usize]
+                } else {
+                    b as char
+                }
+            })
+            .collect();
+    }
+    if cs.contains("latin") || cs.contains("iso-8859-1") {
+        return bytes.iter().map(|&b| b as char).collect();
     }
     String::from_utf8_lossy(bytes).into_owned()
 }
@@ -714,4 +734,52 @@ pub fn split_header_value(value: &str) -> Vec<String> {
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty())
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_1252_decodes_c1_range_in_headers_and_bodies() {
+        let mut raw = Vec::new();
+        raw.extend_from_slice(
+            b"From: =?cp1252?Q?Caf=E9_=97_Team?= <cafe@example.test>\r\n\
+To: reader@example.test\r\n\
+Subject: =?windows-1252?Q?=8099_=97_=93Smart=94_=99_=85_=8A_=9F?=\r\n\
+MIME-Version: 1.0\r\n\
+Content-Type: multipart/alternative; boundary=\"cp-bound\"\r\n\
+\r\n\
+--cp-bound\r\n\
+Content-Type: text/plain; charset=windows-1252\r\n\
+Content-Transfer-Encoding: 8bit\r\n\
+\r\n",
+        );
+        raw.extend_from_slice(&[
+            0x80, b' ', 0x97, b' ', 0x93, b's', b'm', b'a', b'r', b't', b' ', b'q', b'u', b'o', b't', b'e', b's', 0x94,
+            b' ', 0x99, b' ', 0x85, b' ', 0x8A, b' ', 0x9F, b' ', 0xE9,
+        ]);
+        raw.extend_from_slice(
+            b"\r\n\
+--cp-bound\r\n\
+Content-Type: text/html; charset=cp1252\r\n\
+Content-Transfer-Encoding: quoted-printable\r\n\
+\r\n\
+<p>=80=82=83=84=85=86=87=88=89=8A=8B=8C=8E=91=92=93=94=95=96=97=98=99=9A=9B=9C=9E=9F</p>\r\n\
+--cp-bound--\r\n",
+        );
+
+        let parsed = parse_mail(&raw);
+        assert_eq!(parsed.from_name, "Café — Team");
+        assert_eq!(parsed.subject, "€99 — “Smart” ™ … Š Ÿ");
+        assert_eq!(parsed.text, "€ — “smart quotes” ™ … Š Ÿ é");
+        assert_eq!(parsed.html, "<p>€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ</p>");
+
+        // Undefined slots in 0x80..=0x9F map to U+FFFD; ISO-8859-1 stays Latin-1.
+        assert_eq!(
+            decode_bytes(&[0x81, 0x8D, 0x8F, 0x90, 0x9D], Some("windows-1252")),
+            "\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}"
+        );
+        assert_eq!(decode_bytes(&[0x80, 0xE9], Some("iso-8859-1")), "\u{0080}é");
+    }
 }

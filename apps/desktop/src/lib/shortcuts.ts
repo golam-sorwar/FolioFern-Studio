@@ -20,7 +20,7 @@ export const commands = {
   delete: ['Delete selection', 'Delete'],
   jobs: ['What’s running', 'Mod+J'],
   settings: ['Settings', 'Mod+,'],
-  'md-view': ['Markdown: next view', 'Mod+J'],
+  'md-view': ['Markdown: next view', 'Alt+Shift+V'],
   'md-side': ['Markdown: outline', 'Mod+Shift+L'],
   'md-switch': ['Markdown: go to a document', 'Mod+Shift+O'],
   'md-replace': ['Markdown: replace', 'Mod+H'],
@@ -60,7 +60,9 @@ const aliases: Partial<Record<CommandName, string[]>> = {
 };
 export const combo = (c: CommandName): string => settings.shortcuts[c] ?? commands[c][1];
 export function pressed(e: KeyboardEvent): string {
-  const k = e.key === ' ' ? 'Space' : e.key.length === 1 ? e.key.toUpperCase() : e.key;
+  // On a Mac, Option types another character, such as ◊ for V, so the letter comes from the key itself.
+  const letter = e.altKey && !/^[a-z]$/i.test(e.key) ? /^Key([A-Z])$/.exec(e.code)?.[1] : undefined;
+  const k = letter ?? (e.key === ' ' ? 'Space' : e.key.length === 1 ? e.key.toUpperCase() : e.key);
   return [(mac ? e.metaKey : e.ctrlKey) && 'Mod', e.altKey && 'Alt', e.shiftKey && 'Shift', k].filter(Boolean).join('+');
 }
 export const label = (s: string): string =>
@@ -94,14 +96,18 @@ function onKey(e: KeyboardEvent): void {
   const taken = e.defaultPrevented;
   if (refresh) e.preventDefault();
   if (taken || modals.open) return;
-  for (const name of Object.keys(commands) as CommandName[]) {
+  const matched = (Object.keys(commands) as CommandName[]).filter((name) => {
     const base = combo(name);
-    if (p !== base && !(settings.shortcuts[name] === undefined && aliases[name]?.includes(p))) continue;
-    // Text boxes keep their own undo, deletion and plain keys. Commands for writing are for text boxes.
-    if (text && !name.startsWith('md-') && (!p.startsWith('Mod+') || name === 'undo' || name === 'redo')) return;
-    for (let i = stack.length - 1; i >= 0; i--) {
-      const entry = stack[i],
-        h = entry?.on.value ? entry.h[name] : undefined;
+    return p === base || (settings.shortcuts[name] === undefined && aliases[name]?.includes(p));
+  });
+  if (!matched.length) return;
+  for (let i = stack.length - 1; i >= 0; i--) {
+    const entry = stack[i];
+    if (!entry?.on.value) continue;
+    for (const name of matched) {
+      // Text boxes keep their own undo, deletion and plain keys. Commands for writing are for text boxes.
+      if (text && !name.startsWith('md-') && (!p.startsWith('Mod+') || name === 'undo' || name === 'redo')) continue;
+      const h = entry.h[name];
       if (h) {
         e.preventDefault();
         h();

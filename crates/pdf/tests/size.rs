@@ -89,6 +89,85 @@ fn a_limit_never_goes_below_the_accepted_quality() {
     }
 }
 
+/// Eight pages of a made-up form with a photograph each, far larger than an upload page takes.
+fn portal() -> Vec<u8> {
+    let mut d = Doc::blank();
+    let ids: Vec<_> = (0..8)
+        .map(|_| pages::blank_page(&mut d, 595.0, 842.0, None).unwrap())
+        .collect();
+    d.set_pages(&ids).unwrap();
+    for p in 0..ids.len() {
+        for (i, line) in portal_lines(p).iter().enumerate() {
+            let at = area(50.0, 40.0 + 24.0 * i as f32, 480.0, 20.0);
+            draw::add_text(&mut d, p, &at, line, 11.0, "#000000", false).unwrap();
+        }
+        let sheet = file(&photo(1200, 1500, p as u32), image::ImageFormat::Jpeg);
+        draw::add_image(&mut d, p, &area(50.0, 160.0, 495.0, 585.0), &sheet, 1.0).unwrap();
+    }
+    d.save().unwrap()
+}
+fn portal_lines(p: usize) -> [String; 3] {
+    let n = p + 1;
+    [
+        format!("Application {} page {n} of 8", 4000 + n * 17),
+        format!("Applicant Ada Example, item {}", n * 31),
+        format!("Declared amount {}.50 EUR", 100 * n),
+    ]
+}
+fn outside(program: &str, args: &[&str], pdf: &[u8]) -> String {
+    let t = tempfile::tempdir().unwrap();
+    std::fs::write(t.path().join("a.pdf"), pdf).unwrap();
+    let o = std::process::Command::new(program)
+        .args(args)
+        .current_dir(t.path())
+        .output()
+        .unwrap_or_else(|e| panic!("{program}: {e}"));
+    assert!(o.status.success(), "{program}: {}", String::from_utf8_lossy(&o.stderr));
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}
+
+/// Upload pages often take half a megabyte. The document fits, or the size that is possible is named.
+#[test]
+fn a_long_form_fits_under_an_upload_limit_with_all_its_pages_and_words() {
+    const LIMIT: u64 = 500_000;
+    let src = portal();
+    assert!(src == portal(), "the made-up file is the same every time");
+    assert!(src.len() > 1_500_000, "{}", src.len());
+    let (out, told) = shrink(&src, Preset::Screen, Some(LIMIT), None, None).unwrap();
+    println!("{} to {} bytes, {told:?}", src.len(), out.len());
+    assert!(out.len() as u64 <= LIMIT, "{}", out.len());
+    assert!(has(&told, "picture-quality"), "{told:?}");
+
+    // Programs that share no code with the one that wrote it read the result.
+    outside("qpdf", &["--check", "a.pdf"], &out);
+    assert_eq!(outside("qpdf", &["--show-npages", "a.pdf"], &out).trim(), "8");
+    let text = outside("pdftotext", &["-layout", "a.pdf", "-"], &out);
+    let sheets: Vec<&str> = text.split_terminator('\u{c}').collect();
+    assert_eq!(sheets.len(), 8);
+    for (p, sheet) in sheets.iter().enumerate() {
+        for line in portal_lines(p) {
+            assert!(sheet.contains(&line), "page {}: {line} is missing: {sheet}", p + 1);
+        }
+    }
+    let v = Pdfium::get().unwrap().open(out.clone(), None).unwrap();
+    assert_eq!((v.pages, pictures(&out).len()), (8, 8));
+
+    // A limit no such file can meet gives no file. The size that is named can be reached.
+    let r = shrink(&src, Preset::Screen, Some(5_000), None, None);
+    let Err(FfError::SizeUnreachable {
+        max_bytes,
+        smallest_bytes,
+        ..
+    }) = r
+    else {
+        panic!("{:?}", r.map(|r| r.0.len()));
+    };
+    assert_eq!(max_bytes, 5_000);
+    assert!((5_001..=LIMIT).contains(&smallest_bytes), "{smallest_bytes}");
+    let (least, _) = shrink(&src, Preset::Screen, Some(smallest_bytes), None, None).unwrap();
+    assert!(least.len() as u64 <= smallest_bytes, "{} {smallest_bytes}", least.len());
+}
+
 fn pictures(b: &[u8]) -> Vec<(u32, u32, image::RgbaImage)> {
     let d = Doc::open(b, None).unwrap();
     let list = images::extract(&d).unwrap().0;
@@ -282,4 +361,67 @@ fn a_changed_word_on_any_page_is_noticed() {
         let e = compress::verify_same(&src, &make(Some(p))).unwrap_err();
         assert!(matches!(e, FfError::VerificationFailed { detail } if detail.contains(&format!("page {} ", p + 1))));
     }
+}
+
+#[test]
+fn portal_form_fields_and_bookmarks_survive_target_size_compression() {
+    use ff_pdf::{fields, outline};
+    let mut d = Doc::blank();
+    let p0 = pages::blank_page(&mut d, 595.0, 842.0, None).unwrap();
+    d.set_pages(&[p0]).unwrap();
+    draw::add_text(
+        &mut d,
+        0,
+        &area(40.0, 30.0, 500.0, 30.0),
+        "Portal submission reference QH-2026-0042",
+        11.0,
+        "#000000",
+        false,
+    )
+    .unwrap();
+    let pic_png = file(&photo(1600, 1200, 17), image::ImageFormat::Png);
+    draw::add_image(&mut d, 0, &area(40.0, 120.0, 480.0, 360.0), &pic_png, 1.0).unwrap();
+    fields::add(
+        &mut d,
+        &NewField {
+            page: 0,
+            area: area(40.0, 520.0, 220.0, 24.0),
+            kind: FieldKind::Text,
+            name: "applicant_id".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    outline::write(
+        &mut d,
+        &[OutlineItem {
+            title: "Submission Cover".into(),
+            page: Some(0),
+            top: Some(800.0),
+            url: None,
+            children: vec![],
+        }],
+    )
+    .unwrap();
+
+    let src = d.save().unwrap();
+    assert!(
+        src.len() > 600_000,
+        "initial portal PDF should exceed 600 KB, got {}",
+        src.len()
+    );
+    let (out, _) = shrink(&src, Preset::Screen, Some(500_000), None, None).unwrap();
+    assert!(
+        out.len() <= 500_000,
+        "compressed portal PDF exceeded 500 KB: {}",
+        out.len()
+    );
+
+    let opened = Doc::open(&out, None).unwrap();
+    let marks = outline::read(&opened);
+    assert!(marks.iter().any(|m| m.title == "Submission Cover"), "{marks:?}");
+    let form_fields = ff_pdf::forms::fields(&opened);
+    assert!(form_fields.iter().any(|f| f.name == "applicant_id"), "{form_fields:?}");
+    let plain = Pdfium::get().unwrap().open(out, None).unwrap().text(0).unwrap().plain();
+    assert!(plain.contains("QH-2026-0042"), "{plain}");
 }

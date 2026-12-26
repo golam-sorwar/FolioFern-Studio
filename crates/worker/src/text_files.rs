@@ -91,7 +91,7 @@ pub fn save(path: &Path, text: &str, params: &Value) -> Result<Value> {
     Ok(json!({"bytes":data.len()}))
 }
 
-// Stop before the next event, keeping indented stack frames beside the preceding line.
+// Stop before the next event, keeping blank lines and continuation frames beside the preceding line.
 // Inspect the low ASCII values in whole code units, never inside a UTF-16 pair.
 fn boundary(raw: &[u8], enc: Enc, eof: bool) -> Result<Option<(usize, usize)>> {
     let step = if matches!(enc, Enc::Utf16Le | Enc::Utf16Be) {
@@ -109,35 +109,54 @@ fn boundary(raw: &[u8], enc: Enc, eof: bool) -> Result<Option<(usize, usize)>> {
             _ => u16::from(raw[i]),
         }
     };
-    let (mut i, mut lines, mut last) = (0, 0, None);
+    let is_ws = |u: u16| matches!(u, 9 | 11 | 12 | 32) || (step == 2 && u == 0x00A0);
+    let starts_at = |pos: usize, s: &[u8]| s.iter().enumerate().all(|(k, b)| unit(pos + k * step) == u16::from(*b));
+    let (mut i, mut lines, mut last, mut blank) = (0, 0, None, None);
     while i + step <= raw.len() {
         let ch = unit(i);
         i += step;
         if ch != 10 && ch != 13 {
             continue;
         }
+        if ch == 13 && !eof && i + step > raw.len() {
+            break;
+        }
         if ch == 13 && unit(i) == 10 {
             i += step;
         }
         lines += 1;
-        if !eof && i + 16 * step > raw.len() {
+        let mut p = i;
+        while p + step <= raw.len() && is_ws(unit(p)) {
+            p += step;
+        }
+        if !eof && p + step > raw.len() {
             break;
         }
-        let starts = |s: &[u8]| s.iter().enumerate().all(|(k, b)| unit(i + k * step) == u16::from(*b));
-        let mut j = i;
-        while matches!(unit(j), 9 | 32) {
-            j += step;
+        if p + step <= raw.len() && matches!(unit(p), 10 | 13) {
+            if unit(p) == 13 && !eof && p + 2 * step > raw.len() {
+                break;
+            }
+            // Wait for the next non-blank line so blank lines before frames never split an event.
+            // Only a run of them that is too long to keep is divided.
+            if i <= MAX_RECORD {
+                blank = Some((i, lines));
+            }
+            continue;
         }
-        let indented = |s: &[u8]| j > i && s.iter().enumerate().all(|(k, b)| unit(j + k * step) == u16::from(*b));
-        if starts(b"Caused by:")
-            || starts(b"Traceback ")
-            || indented(b"at ")
-            || indented(b"at\t")
-            || indented(b"... ")
+        if !eof && p + 12 * step > raw.len() {
+            break;
+        }
+        let is_indented = p > i;
+        let starts = |s: &[u8]| !is_indented && starts_at(i, s);
+        let indented = |s: &[u8]| is_indented && starts_at(p, s);
+        let is_continuation = starts(b"Caused by:")
+            || (starts(b"Traceback") && is_ws(unit(i + 9 * step)))
+            || (indented(b"at") && is_ws(unit(p + 2 * step)))
+            || (indented(b"...") && is_ws(unit(p + 3 * step)))
             || indented(b"Caused by:")
             || indented(b"Traceback")
-            || indented(b"File \"")
-        {
+            || (indented(b"File") && is_ws(unit(p + 4 * step)) && unit(p + 5 * step) == u16::from(b'"'));
+        if is_continuation {
             continue;
         }
         if i > MAX_RECORD {
@@ -150,6 +169,7 @@ fn boundary(raw: &[u8], enc: Enc, eof: bool) -> Result<Option<(usize, usize)>> {
     }
     if raw.len() > MAX_RECORD {
         return last
+            .or(blank)
             .map(Some)
             .ok_or_else(|| FfError::invalid("A log event exceeds 1 MiB. Split this event before opening the log."));
     }
@@ -246,5 +266,116 @@ mod tests {
         assert!(first["next"].as_u64().unwrap() < PAGE as u64);
         std::fs::write(&file, "a".repeat(MAX_RECORD + 1)).unwrap();
         assert!(page(&file, &json!({})).is_err());
+    }
+
+    #[test]
+    fn boundary_keeps_traceback_tab_and_blank_lines_before_frames_attached() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("log");
+        let text = "INFO line\r\n".repeat(LINES - 1)
+            + "ERROR boom\r\n"
+            + "Traceback\t(most recent call last):\r\n"
+            + "   \r\n"
+            + "  File\t\"app.py\", line 12\r\n"
+            + "\r\n"
+            + "    at\thandleRequest (server.ts:42)\r\n"
+            + "  ...\t3 more\r\n"
+            + "INFO after\r\n";
+        for enc in ["utf-8", "utf-16le", "utf-16be"] {
+            save(&file, &text, &json!({"encoding":enc,"bom":true})).unwrap();
+            let first = page(&file, &json!({})).unwrap();
+            let next = page(&file, &json!({"offset":first["next"]})).unwrap();
+            assert_eq!(first["lines"], LINES + 6, "{enc}");
+            assert_eq!(next["text"], "INFO after\r\n", "{enc}");
+            assert_eq!(
+                first["text"].as_str().unwrap().to_owned() + next["text"].as_str().unwrap(),
+                text,
+                "{enc}"
+            );
+        }
+    }
+
+    #[test]
+    fn boundary_handles_long_indentation_and_split_crlf_at_read_edge() {
+        let prefix = "INFO line\n".repeat(LINES - 1) + "ERROR boom\n";
+        let long_ws = " ".repeat(40);
+        let full = format!("{prefix}{long_ws}at deepFrame (app.ts:9)\nINFO after line\n");
+        let bytes = full.as_bytes();
+        // Cut right inside the 40-space indentation (>16 bytes from newline).
+        let cut = prefix.len() + 18;
+        assert_eq!(boundary(&bytes[..cut], Enc::Utf8, false).unwrap(), None);
+        let (end, lines) = boundary(bytes, Enc::Utf8, false).unwrap().unwrap();
+        assert_eq!(lines, LINES + 1);
+        assert_eq!(&full[end..], "INFO after line\n");
+
+        // Cut right between '\r' and '\n' of a CRLF sequence.
+        let crlf = format!("{}ERROR boom\r\nINFO after\r\n", "INFO line\r\n".repeat(LINES - 1));
+        let crlf_bytes = crlf.as_bytes();
+        let cr_pos = crlf.find("ERROR boom\r\n").unwrap() + "ERROR boom\r".len();
+        assert_eq!(boundary(&crlf_bytes[..cr_pos], Enc::Utf8, false).unwrap(), None);
+        let (end, lines) = boundary(crlf_bytes, Enc::Utf8, false).unwrap().unwrap();
+        assert_eq!(lines, LINES);
+        assert_eq!(&crlf[end..], "INFO after\r\n");
+    }
+
+    #[test]
+    fn boundary_keeps_final_line_without_trailing_newline_and_utf16_surrogates_intact() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("log");
+        let text = "INFO line\n".repeat(LINES - 1) + "ERROR 📚\n  at worker";
+        for enc in ["utf-8", "utf-16le", "utf-16be"] {
+            save(&file, &text, &json!({"encoding":enc,"bom":true})).unwrap();
+            let first = page(&file, &json!({})).unwrap();
+            assert_eq!(first["text"], text, "{enc}");
+            assert_eq!(first["next"], first["total"], "{enc}");
+        }
+    }
+
+    #[test]
+    fn page_splits_near_256kib_without_breaking_continuation_or_utf16_pairs() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("log");
+        let pad = "x".repeat(PAGE - 32);
+        let text = format!("ERROR {pad} 📚\n\n{}\tat frame (a.ts:1)\nINFO next\n", " ".repeat(24));
+        for enc in ["utf-8", "utf-16le", "utf-16be"] {
+            save(&file, &text, &json!({"encoding":enc,"bom":true})).unwrap();
+            let first = page(&file, &json!({})).unwrap();
+            let next = page(&file, &json!({"offset":first["next"]})).unwrap();
+            assert_eq!(next["text"], "INFO next\n", "{enc}");
+            assert_eq!(
+                first["text"].as_str().unwrap().to_owned() + next["text"].as_str().unwrap(),
+                text,
+                "{enc}"
+            );
+            if enc != "utf-8" {
+                assert_eq!(first["next"].as_u64().unwrap() % 2, 0, "{enc}");
+            }
+        }
+    }
+
+    #[test]
+    fn oversize_multiline_stack_event_is_rejected_cleanly() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("log");
+        let frame = format!("    at {}\n", "f".repeat(120));
+        let count = (MAX_RECORD / frame.len()) + 16;
+        let text = format!("ERROR start\n{}", frame.repeat(count));
+        std::fs::write(&file, text).unwrap();
+        assert!(page(&file, &json!({})).is_err());
+    }
+    #[test]
+    fn a_long_run_of_blank_lines_is_paged_through() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("log");
+        let text = "INFO a\n".to_owned() + &"\n".repeat(MAX_RECORD + 4096) + "INFO b\n";
+        std::fs::write(&file, &text).unwrap();
+        let (mut offset, mut read) = (0, String::new());
+        while (offset as usize) < text.len() {
+            let part = page(&file, &json!({"offset":offset})).unwrap();
+            read += part["text"].as_str().unwrap();
+            assert!(part["next"].as_u64().unwrap() > offset);
+            offset = part["next"].as_u64().unwrap();
+        }
+        assert!(read == text);
     }
 }

@@ -698,3 +698,173 @@ fn a_selection_becomes_a_picture_and_an_old_one_is_not_saved() {
     a.write(&s, [0, 0], "x", false);
     assert_eq!(a.ask("isStaged", json!({"session":s,"job":job})).unwrap(), false);
 }
+
+/// Everything other programs can read in a finished file: its bytes, the parts of an archive with their names, and
+/// what is packed inside a PDF.
+fn readable(name: &str, b: &[u8]) -> Vec<Vec<u8>> {
+    let mut all = vec![b.to_vec()];
+    if b.starts_with(b"PK") {
+        let mut z = zip::ZipArchive::new(std::io::Cursor::new(b)).unwrap();
+        for i in 0..z.len() {
+            let mut f = z.by_index(i).unwrap();
+            let mut part = f.name().unwrap().as_bytes().to_vec();
+            part.push(b'\n');
+            std::io::Read::read_to_end(&mut f, &mut part).unwrap();
+            all.push(part);
+        }
+    }
+    if name.ends_with(".pdf") {
+        let t = tempfile::tempdir().unwrap();
+        fs::write(t.path().join("a.pdf"), b).unwrap();
+        for (program, args) in [
+            (
+                "qpdf",
+                &["--qdf", "--object-streams=disable", "--decode-level=all", "a.pdf", "-"][..],
+            ),
+            ("pdftotext", &["a.pdf", "-"]),
+            ("pdfinfo", &["a.pdf"]),
+            ("pdfinfo", &["-meta", "a.pdf"]),
+        ] {
+            let o = std::process::Command::new(program)
+                .args(args)
+                .current_dir(t.path())
+                .output()
+                .unwrap_or_else(|e| panic!("{program}: {e}"));
+            assert!(o.status.success(), "{program}: {}", String::from_utf8_lossy(&o.stderr));
+            all.push(o.stdout);
+        }
+    }
+    all
+}
+/// Whether words are in there, in one of the ways in which files write them.
+fn holds(all: &[Vec<u8>], words: &str) -> bool {
+    let hex = |b: &[u8]| b.iter().map(|b| format!("{b:02x}")).collect::<String>().into_bytes();
+    let words = words.to_lowercase();
+    let big: Vec<u8> = words.encode_utf16().flat_map(u16::to_be_bytes).collect();
+    let little: Vec<u8> = words.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let forms = [words.as_bytes().to_vec(), hex(words.as_bytes()), hex(&big), big, little];
+    all.iter().any(|b| {
+        let low = b.to_ascii_lowercase();
+        forms.iter().any(|f| low.windows(f.len()).any(|w| w == f))
+    })
+}
+fn mark(at: &Path) {
+    fs::create_dir_all(at.parent().unwrap()).unwrap();
+    image::RgbImage::from_pixel(20, 10, image::Rgb([9, 9, 200]))
+        .save(at)
+        .unwrap();
+}
+/// Every format a document can leave in.
+fn formats() -> Vec<(&'static str, Value)> {
+    let step = |f: &str| json!({"op":"publish-markdown","format":f,"width":595.0,"height":842.0,"margin":56.0});
+    let mut all = vec![(
+        "pdf",
+        json!({"op":"markup-to-pdf","width":595.0,"height":842.0,"margin":56.0}),
+    )];
+    all.extend(["docx", "html", "html-files", "markdown", "svg"].map(|f| (f, step(f))));
+    all
+}
+
+/// Whoever gets a published document learns nothing about the computer it was written on.
+#[test]
+fn published_documents_do_not_name_the_folders_of_this_computer() {
+    let a = app();
+    let home = a.path("private-desk-7");
+    mark(&home.join("doc/pictures/mark.png"));
+    mark(&home.join("shared/other.png"));
+    fs::write(home.join("doc/sales.csv"), "month,sum\nMay,3\nJune,5\n").unwrap();
+    fs::write(home.join("doc/notes.txt"), "Bring a rope.").unwrap();
+    let chart = r#"{"data":{"url":"sales.csv"},"mark":"bar","encoding":{"x":{"field":"month","type":"nominal"},"y":{"field":"sum","type":"quantitative"}}}"#;
+    let text = format!("---\ntitle: Harbour plan\nauthor: Ada Example\n---\n\n# Harbour plan\n\n![Quay](pictures/mark.png)\n\n![Shed](../shared/other.png)\n\n<img src=\"pictures/mark.png\">\n\n[Notes](notes.txt)\n\n```vega-lite\n{chart}\n```\n");
+    // A file that is linked and drawn is gathered twice under one name.
+    let twice = format!("{text}\n[Figures](sales.csv)\n");
+    // Addresses as a person pastes them from this computer. A copy of the Markdown keeps the words of its author.
+    let whole = home.to_string_lossy().replace('\\', "/");
+    let pasted = format!("{text}\n![Mast](<{whole}/doc/pictures/mark.png>)\n\n![](<file:///{whole}/doc/gone.png>)\n\n[Map](<file://{whole}/map.pdf>) and [Log](<{whole}/log.txt>)\n\n<img src=\"{whole}/doc/pictures/mark.png\">\n<a href=\"file://{whole}/a.html\">Page</a>\n");
+    // The folder with the application's temporary files is inside of this one.
+    let temporary = a.dir.path().file_name().unwrap().to_string_lossy().into_owned();
+    let private = ["private-desk-7", temporary.as_str()];
+    for (kind, text) in [("own", &text), ("twice", &twice), ("pasted", &pasted)] {
+        let name = format!("private-desk-7/doc/{kind}.md");
+        let s = id(&a.open(&name, text.as_bytes()).unwrap());
+        a.pick(&home);
+        a.ask("allowFolder", json!({"session":s})).unwrap();
+        for (format, step) in formats() {
+            if (kind, format) == ("pasted", "markdown") {
+                continue;
+            }
+            let (job, out) = a.stage(&s, json!([step]));
+            assert!(!out.as_array().unwrap().is_empty(), "{format}");
+            if kind != "pasted" {
+                let told = out[0]["facts"]["warnings"].to_string();
+                assert!(
+                    !told.contains("files-not-chosen") && !told.contains("md-drawing"),
+                    "{kind} {format}: {told}"
+                );
+            }
+            let to = format!("{kind}-{format}-{}", out[0]["name"].as_str().unwrap());
+            let r = a
+                .ask(
+                    "saveStage",
+                    json!({"session":s,"job":job,"grant":a.grant(&to),"conflict":"number"}),
+                )
+                .unwrap();
+            assert_eq!(
+                (&r["stale"], &r["files"][0]["error"]),
+                (&json!(false), &Value::Null),
+                "{r}"
+            );
+            let all = readable(&to, &fs::read(a.path(&to)).unwrap());
+            // The search finds what is there, so that finding nothing means something.
+            let known = if format == "svg" { "<svg" } else { "Harbour plan" };
+            assert!(holds(&all, known), "{to}: {known} is missing");
+            for p in private {
+                assert!(!holds(&all, p), "{to} names {p}");
+            }
+        }
+    }
+}
+
+/// The same for files chosen one by one, where a picture of the same name lies in a folder far away.
+#[test]
+fn chosen_files_do_not_take_the_names_of_far_folders_along() {
+    let a = app();
+    mark(&a.path("desk/doc/pictures/mark.png"));
+    mark(&a.path("private-desk-7/ada/mark.png"));
+    fs::write(
+        a.path("desk/doc/a.md"),
+        "# Harbour plan\n\n![Quay](pictures/mark.png)\n",
+    )
+    .unwrap();
+    let pick = |n: &str| {
+        a.pick(&a.path(n));
+        let f = a.call(json!({"do":"pickFiles"})).unwrap();
+        json!({"handle":f[0]["handle"],"revision":f[0]["revision"]})
+    };
+    for (format, mut step) in formats() {
+        if format == "svg" {
+            continue;
+        }
+        step["files"] = json!([1, 2]);
+        fs::create_dir_all(a.path(format)).unwrap();
+        a.pick(&a.path(format));
+        let to = a.call(json!({"do":"pickFolder"})).unwrap()["grant"].clone();
+        let request = json!({
+            "schema": 1,
+            "inputs": [pick("desk/doc/a.md")],
+            "extras": [pick("private-desk-7/ada/mark.png"), pick("desk/doc/pictures/mark.png")],
+            "steps": [step],
+            "destination": {"grant": to},
+        });
+        let job = a.call(json!({"do":"start","request":request})).unwrap();
+        let done = a.wait(job.as_str().unwrap());
+        assert_eq!(done["state"], json!(JobState::Completed), "{format}: {done}");
+        let name = done["items"][0]["outputs"][0]["name"].as_str().unwrap().to_owned();
+        let all = readable(&name, &fs::read(a.path(format).join(&name)).unwrap());
+        assert!(holds(&all, "Harbour plan"), "{format}");
+        assert!(!holds(&all, "private-desk-7"), "{format} names a folder far away");
+        if format == "markdown" {
+            assert!(holds(&all, "assets/"), "the picture goes along");
+        }
+    }
+}

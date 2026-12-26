@@ -166,11 +166,11 @@ export function useCandidate(wish: () => Wish | Source | null, delay = 350) {
   };
 }
 
-/** Runs steps once and saves the single result where the person chooses. */
-export async function exportOnce(handle: string, steps: Operation[], name: string, extras: string[] = []): Promise<void> {
+/** Runs steps once and saves the single result where the person chooses. Returns true only when saved. */
+export async function exportOnce(handle: string, steps: Operation[], name: string, extras: string[] = []): Promise<boolean> {
   try {
     const g = await call('pickSave', { name });
-    if (!g) return;
+    if (!g) return false;
     const id = await call('start', {
       request: {
         schema: 1,
@@ -188,15 +188,21 @@ export async function exportOnce(handle: string, steps: Operation[], name: strin
         const x = explain(i.error);
         notify(x.title, x.next, 'error');
       }
-      return;
+      return false;
     }
     const r = (await call('saveDrafts', { handles: [o.handle], grant: g.grant, conflict: 'number' }))[0];
+    let saved = false;
     if (r?.error) {
       const x = explain(r.error);
       notify(x.title, x.next, 'error');
-    } else if (r?.file) notify('Saved', r.file.name);
+    } else if (r?.file) {
+      notify('Saved', r.file.name);
+      saved = true;
+    }
     void dropJob(id);
+    return saved;
   } catch (e) {
     report(e);
+    return false;
   }
 }
