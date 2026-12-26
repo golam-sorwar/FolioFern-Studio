@@ -117,6 +117,7 @@ case "$1 $2" in
       wrong_run_sha) sha="$other_sha" ;;
       wrong_run_id) run_id=999 ;;
       wrong_attempt) attempt=3 ;;
+      draft_rerun) if [[ -f download_reads ]]; then attempt=3; fi ;;
       draft_run_failed) conclusion=failure ;;
       draft_run_pending) status=in_progress; conclusion=null ;;
     esac
@@ -153,6 +154,18 @@ case "$1 $2" in
     ci_event=workflow_dispatch
     ci_branch=main
     ci_sha="$good_sha"
+    if [[ -f download_reads ]]; then
+      case "$CASE" in
+        ci_rerun|new_ci|ci_started)
+          jq -n --arg cause "$CASE" --arg sha "$ci_sha" '
+            {total_count:1,workflow_runs:[{id:42,run_attempt:1,path:".github/workflows/ci.yml",
+              event:"workflow_dispatch",head_branch:"main",head_sha:$sha,status:"completed",conclusion:"success"}]} |
+            if $cause == "ci_rerun" then .workflow_runs[0].run_attempt = 2
+            elif $cause == "new_ci" then .workflow_runs[0].id = 43
+            else .workflow_runs[0] |= (.status = "in_progress" | .conclusion = null) end'
+          exit ;;
+      esac
+    fi
     case "$CASE" in
       wrong_ci_event) ci_event=pull_request ;;
       wrong_ci_branch) ci_branch=topic ;;
@@ -160,20 +173,20 @@ case "$1 $2" in
     esac
     case "$CASE" in
       missing) echo '{"total_count":0,"workflow_runs":[]}' ;;
-      failure) printf '{"total_count":1,"workflow_runs":[{"id":42,"path":"%s","event":"%s","head_branch":"%s","head_sha":"%s","status":"completed","conclusion":"failure"}]}\n' "$ci_path" "$ci_event" "$ci_branch" "$ci_sha" ;;
-      cancelled) printf '{"total_count":1,"workflow_runs":[{"id":42,"path":"%s","event":"%s","head_branch":"%s","head_sha":"%s","status":"completed","conclusion":"cancelled"}]}\n' "$ci_path" "$ci_event" "$ci_branch" "$ci_sha" ;;
-      wrong_ci_workflow) printf '{"total_count":1,"workflow_runs":[{"id":42,"path":".github/workflows/other.yml","event":"%s","head_branch":"%s","head_sha":"%s","status":"completed","conclusion":"success"}]}\n' "$ci_event" "$ci_branch" "$ci_sha" ;;
+      failure) printf '{"total_count":1,"workflow_runs":[{"id":42,"run_attempt":1,"path":"%s","event":"%s","head_branch":"%s","head_sha":"%s","status":"completed","conclusion":"failure"}]}\n' "$ci_path" "$ci_event" "$ci_branch" "$ci_sha" ;;
+      cancelled) printf '{"total_count":1,"workflow_runs":[{"id":42,"run_attempt":1,"path":"%s","event":"%s","head_branch":"%s","head_sha":"%s","status":"completed","conclusion":"cancelled"}]}\n' "$ci_path" "$ci_event" "$ci_branch" "$ci_sha" ;;
+      wrong_ci_workflow) printf '{"total_count":1,"workflow_runs":[{"id":42,"run_attempt":1,"path":".github/workflows/other.yml","event":"%s","head_branch":"%s","head_sha":"%s","status":"completed","conclusion":"success"}]}\n' "$ci_event" "$ci_branch" "$ci_sha" ;;
       waiting)
         if [[ -f waited ]]; then
-          printf '{"total_count":1,"workflow_runs":[{"id":42,"path":"%s","event":"%s","head_branch":"%s","head_sha":"%s","status":"completed","conclusion":"success"}]}\n' "$ci_path" "$ci_event" "$ci_branch" "$ci_sha"
+          printf '{"total_count":1,"workflow_runs":[{"id":42,"run_attempt":1,"path":"%s","event":"%s","head_branch":"%s","head_sha":"%s","status":"completed","conclusion":"success"}]}\n' "$ci_path" "$ci_event" "$ci_branch" "$ci_sha"
         else
           touch waited
-          printf '{"total_count":1,"workflow_runs":[{"id":42,"path":"%s","event":"%s","head_branch":"%s","head_sha":"%s","status":"in_progress","conclusion":null}]}\n' "$ci_path" "$ci_event" "$ci_branch" "$ci_sha"
+          printf '{"total_count":1,"workflow_runs":[{"id":42,"run_attempt":1,"path":"%s","event":"%s","head_branch":"%s","head_sha":"%s","status":"in_progress","conclusion":null}]}\n' "$ci_path" "$ci_event" "$ci_branch" "$ci_sha"
         fi ;;
-      pending) printf '{"total_count":1,"workflow_runs":[{"id":42,"path":"%s","event":"%s","head_branch":"%s","head_sha":"%s","status":"in_progress","conclusion":null}]}\n' "$ci_path" "$ci_event" "$ci_branch" "$ci_sha" ;;
-      *) printf '{"total_count":1,"workflow_runs":[{"id":42,"path":"%s","event":"%s","head_branch":"%s","head_sha":"%s","status":"completed","conclusion":"success"}]}\n' "$ci_path" "$ci_event" "$ci_branch" "$ci_sha" ;;
+      pending) printf '{"total_count":1,"workflow_runs":[{"id":42,"run_attempt":1,"path":"%s","event":"%s","head_branch":"%s","head_sha":"%s","status":"in_progress","conclusion":null}]}\n' "$ci_path" "$ci_event" "$ci_branch" "$ci_sha" ;;
+      *) printf '{"total_count":1,"workflow_runs":[{"id":42,"run_attempt":1,"path":"%s","event":"%s","head_branch":"%s","head_sha":"%s","status":"completed","conclusion":"success"}]}\n' "$ci_path" "$ci_event" "$ci_branch" "$ci_sha" ;;
     esac ;;
-  'api repos/golam-sorwar/QuireHut/actions/runs/42/jobs?per_page=100')
+  'api repos/golam-sorwar/QuireHut/actions/runs/42/attempts/1/jobs?per_page=100')
     case "$CASE" in
       missing_job) jq 'del(.jobs[-1])' <<< "$ci_jobs" ;;
       skipped_job) jq '(.jobs[] | select(.name | startswith("test (macos"))).conclusion = "skipped"' <<< "$ci_jobs" ;;
@@ -209,6 +222,7 @@ case "$1 $2" in
     echo "Unexpected API query: $2" >&2
     exit 2 ;;
   'release download')
+    touch download_reads
     cp all/* "$5/"
     case "$CASE" in
       damaged) echo damaged > "$5/QuireHut-macos-intel.dmg" ;;
@@ -256,6 +270,10 @@ reject wrong_branch_run --check-publish 'wrong branch'
 reject wrong_run_sha --check-publish 'wrong commit'
 reject wrong_run_id --check-publish 'wrong run ID'
 reject wrong_attempt --check-publish 'wrong run attempt'
+reject draft_rerun all 'Draft evidence changed'
+for scenario in ci_rerun new_ci ci_started; do
+  reject "$scenario" all 'CI evidence changed'
+done
 reject draft_run_failed --check-publish 'completed/failure'
 reject draft_run_pending --check-publish 'in_progress/pending'
 reject missing_draft_job --check-publish 'is missing'

@@ -335,10 +335,15 @@ jobs:
           }
           # Git for Windows can already supply the OpenSSL command used by the PDF tests.
           checkers=(nasm qpdf poppler tesseract)
-          if ! openssl version 2>/dev/null | grep -Eq '^OpenSSL 3[.]' ||
-             ! openssl list -commands | grep -qw ocsp; then
-            checkers+=(openssl)
-          fi
+          usable_openssl() {
+            local commands tool
+            openssl version 2>/dev/null | grep -Eq '^OpenSSL [34][.]' || return 1
+            commands=$(openssl list -commands) || return 1
+            for tool in ca crl ocsp pkcs12 req ts x509; do
+              grep -qw "$tool" <<< "$commands" || return 1
+            done
+          }
+          usable_openssl || checkers+=(openssl)
           retry choco install -y "${checkers[@]}"
           # Git brings an old reader of the same name, which comes first here and turns Arabic around.
           rm -f /mingw64/bin/pdftotext.exe /ucrt64/bin/pdftotext.exe

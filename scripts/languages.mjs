@@ -11,7 +11,8 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameS
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const lines = (f) =>
@@ -30,6 +31,53 @@ const catalogue = lines('crates/core/assets/languages.tsv').map((c) => ({
   },
 }));
 
+const temporary = new Set([
+  'ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH',
+  'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT',
+]);
+
+// Retry only the interrupted transfer. Never retry a bad digest or a local write.
+export async function languageFile(id, url, to, { bytes, sha }, request = fetch, wait = sleep) {
+  const right = (b) => b.length === bytes && createHash('sha256').update(b).digest('hex') === sha;
+  if (existsSync(to) && right(readFileSync(to))) return;
+  for (let attempt = 0; ; attempt++) {
+    let data;
+    let delay = 1000 * 2 ** attempt;
+    try {
+      const response = await request(url, { signal: AbortSignal.timeout(120_000) });
+      if (response.ok) {
+        const chunks = [];
+        let length = 0;
+        for await (const chunk of response.body) {
+          length += chunk.length;
+          if (length > bytes) throw new Error(`${id} differs from the published file.`);
+          chunks.push(chunk);
+        }
+        data = Buffer.concat(chunks);
+      } else {
+        await response.body?.cancel();
+        const status = response.status;
+        if (attempt === 3 || (status !== 429 && (status < 500 || status > 599))) throw new Error(`${id}: ${status}`);
+        const after = Number(response.headers.get('retry-after'));
+        if (Number.isFinite(after)) delay = Math.max(delay, Math.min(30, after) * 1000);
+      }
+    } catch (error) {
+      const code = error.name === 'TimeoutError' ? 'ETIMEDOUT' : error.cause?.code ?? error.code;
+      if (!temporary.has(code)) throw error;
+      if (attempt === 3) throw new Error(`${id}: ${code}`, { cause: error });
+    }
+    if (data) {
+      if (!right(data)) throw new Error(`${id} differs from the published file.`);
+      mkdirSync(dirname(to), { recursive: true });
+      writeFileSync(`${to}.part`, data);
+      renameSync(`${to}.part`, to);
+      return;
+    }
+    console.warn(`Retrying ${id} in ${delay / 1000}s (retry ${attempt + 1} of 3).`);
+    await wait(delay);
+  }
+}
+
 async function bundle(tier, folder, only) {
   const source = [...readFileSync(join(root, 'crates/core/src/languages.rs'), 'utf8').matchAll(/"(tessdata\w*)",\s*"([0-9a-f]{40})"/g)]
     .map(([, project, revision]) => ({ project, revision }))
@@ -43,19 +91,9 @@ async function bundle(tier, folder, only) {
   for (const m of wanted) {
     const to = join(folder, `${m.id}.traineddata`),
       { bytes, sha } = m.file(tier);
-    const right = (b) => b.length === bytes && createHash('sha256').update(b).digest('hex') === sha;
-    if (!existsSync(to) || !right(readFileSync(to))) {
-      // The former name is a link in the collection.
-      const r = await fetch(
-        `https://raw.githubusercontent.com/tesseract-ocr/${source.project}/${source.revision}/${m.id === 'frk' ? 'deu_latf' : m.id}.traineddata`,
-      );
-      if (!r.ok) throw new Error(`${m.id}: ${r.status}`);
-      const data = Buffer.from(await r.arrayBuffer());
-      if (!right(data)) throw new Error(`${m.id} differs from the published file.`);
-      mkdirSync(dirname(to), { recursive: true });
-      writeFileSync(`${to}.part`, data);
-      renameSync(`${to}.part`, to);
-    }
+    // The former name is a link in the collection.
+    const url = `https://raw.githubusercontent.com/tesseract-ocr/${source.project}/${source.revision}/${m.id === 'frk' ? 'deu_latf' : m.id}.traineddata`;
+    await languageFile(m.id, url, to, { bytes, sha });
     list.push([`${m.id}.traineddata`, bytes, sha].join('\t'));
     console.log(`${m.id} ${bytes}`);
   }
@@ -216,10 +254,12 @@ async function attempt(folder, table) {
   }
 }
 
-const [what, ...rest] = process.argv.slice(2);
-if (what === 'bundle' && rest.length >= 2 && rest[0] in kinds) await bundle(rest[0], resolve(rest[1]), rest.slice(2));
-else if (what === 'try' && rest.length === 2) await attempt(rest[0], rest[1]);
-else {
-  console.error('Use: languages.mjs bundle fast|best|standard <folder> [identifier…], or languages.mjs try <folder> <table.md>');
-  process.exitCode = 2;
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const [what, ...rest] = process.argv.slice(2);
+  if (what === 'bundle' && rest.length >= 2 && rest[0] in kinds) await bundle(rest[0], resolve(rest[1]), rest.slice(2));
+  else if (what === 'try' && rest.length === 2) await attempt(rest[0], rest[1]);
+  else {
+    console.error('Use: languages.mjs bundle fast|best|standard <folder> [identifier…], or languages.mjs try <folder> <table.md>');
+    process.exitCode = 2;
+  }
 }

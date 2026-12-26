@@ -123,8 +123,9 @@ required_ci_jobs=(
 )
 
 # Never substitute a green run from another commit or an untrusted trigger.
+ci_url="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$PROMOTE_SHA&branch=main&event=workflow_dispatch"
 for ((attempt=0; ; attempt++)); do
-  runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$PROMOTE_SHA&branch=main&event=workflow_dispatch")
+  runs=$(gh api "$ci_url")
   state=$(jq -er 'if .total_count == 0 then "missing" else .workflow_runs[0].conclusion // "pending" end' <<< "$runs")
   case "$state" in
     success)
@@ -139,7 +140,9 @@ for ((attempt=0; ; attempt++)); do
         end' <<< "$runs")
       [ "$ci_check" = ok ] || stop "CI run on $PROMOTE_SHA rejected: $ci_check."
       run_id=$(jq -er '.workflow_runs[0].id' <<< "$runs")
-      jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs?per_page=100")
+      ci_attempt=$(jq -er '.workflow_runs[0].run_attempt' <<< "$runs")
+      [[ "$run_id" =~ ^[1-9][0-9]*$ && "$ci_attempt" =~ ^[1-9][0-9]*$ ]] || stop "Invalid CI run or attempt."
+      jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/attempts/$ci_attempt/jobs?per_page=100")
       ci_jobs_total=$(jq -r '.total_count // (.jobs | length)' <<< "$jobs")
       (( ci_jobs_total <= 100 )) || stop "CI run $run_id reported more than 100 jobs."
       for job_name in "${required_ci_jobs[@]}"; do
@@ -230,6 +233,17 @@ cmp "$files/SHA256SUMS.txt" "$got/SHA256SUMS.txt" || stop "The checksums are not
 check_main_head
 check_unpublished
 check_release true
+# A rerun can replace a verdict while the installers are being downloaded.
+same_attempt() {
+  jq -e --arg id "$1" --arg attempt "$2" --arg sha "$PROMOTE_SHA" '
+    (.id | tostring) == $id and (.run_attempt | tostring) == $attempt and
+    .head_sha == $sha and .status == "completed" and .conclusion == "success"
+  ' >/dev/null
+}
+gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PROMOTE_RUN_ID" | same_attempt "$PROMOTE_RUN_ID" "$PROMOTE_RUN_ATTEMPT" ||
+  stop "Draft evidence changed during verification."
+gh api "$ci_url" | jq -e '.workflow_runs[0]' | same_attempt "$run_id" "$ci_attempt" ||
+  stop "CI evidence changed during verification."
 if [[ -n "${CONTROLLER:-}" ]]; then node .github/release-authority.mjs; fi
 
 gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$PROMOTE_DRAFT_ID" -F draft=false -f make_latest=true >/dev/null

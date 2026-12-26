@@ -49,6 +49,9 @@ const config = join(base, 'studio.foliofern.desktop');
 assert.ok(!existsSync(config), 'Installer tests require a disposable machine without an existing profile');
 const kept = { theme: 'dark', keepRecents: true, author: 'Reviewer', units: 'in', favourites: ['merge'] };
 const listed = join(root, 'crates/pdf/tests/made/writer.pdf');
+const previousPage = join(root, 'crates/pdf/tests/made/report.pdf');
+const portablePage = join(root, 'crates/pdf/tests/made/columns.pdf');
+const originals = [listed, previousPage, portablePage].map((path) => [path, readFileSync(path)]);
 const dir = platform === 'linux' ? '/usr/bin' : platform === 'darwin' ? '/Applications/QuireHut.app/Contents/MacOS' : join(process.env.LOCALAPPDATA, 'QuireHut');
 const exe = platform === 'win32' ? '.exe' : '';
 const cli = join(dir, `quirehut-cli${exe}`);
@@ -73,13 +76,12 @@ if (platform === 'linux') installDeb(await old('1.0.0', '.deb'));
 else if (platform === 'darwin') installMac(dirname(await old('1.0.0', '.dmg')));
 else run(await old('1.0.0', '-setup.exe'), ['/S']);
 assert.equal(execFileSync(cli, ['--version'], { encoding: 'utf8' }).trim(), 'quirehut-cli 1.0.0');
-const previousPage = join(root, 'crates/pdf/tests/made/report.pdf');
 close(await open(app, previousPage));
 await wait(2000);
 if (platform === 'linux') {
   const portable = await old('1.0.0', '.AppImage');
   run('chmod', ['+x', portable]);
-  close(await open(portable, join(root, 'crates/pdf/tests/made/columns.pdf')));
+  close(await open(portable, portablePage));
   await wait(2000);
 }
 const visits = history();
@@ -276,5 +278,6 @@ try {
   if (existsSync(config)) renameSync(config, join(backup, 'migrated'));
   renameSync(join(backup, 'upgraded'), config);
 }
+for (const [path, bytes] of originals) assert.ok(readFileSync(path).equals(bytes), 'An existing file changed during the upgrade');
 console.log(`Updated from 0.4.0 through 1.0.0 to ${expectedVersion} with settings and history, converted, opened and stayed open.`);
 process.exit(0);

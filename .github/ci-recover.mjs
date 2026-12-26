@@ -12,7 +12,7 @@ const delays = [120, 300, 600];
 const id = (n) => Number.isSafeInteger(n) && n > 0;
 const interruptedRun = (run) => run.conclusion === 'failure' || run.conclusion === 'cancelled';
 const never = [
-  /\bcancel(?:l?ed|l?ing|l?ation)?\b|superseded|signature|checksum|digest mismatch|integrity check|certificate/i,
+  /\bcancel(?:l?ed|l?ing|l?ation)?\b|superseded|signature|checksum|digest mismatch|integrity check|certificate|differs from the published file/i,
   /unauthori[sz]ed|forbidden|permission denied|expired artifact|artifact .{0,120}(?:expired|not found|already exists)/i,
   /test result: FAILED|error\[E\d+\]|could not compile|failed to compile|lockfile is not up to date|ERR_PNPM_OUTDATED/i,
 ];
@@ -76,6 +76,23 @@ async function cause(job, get, cancelled) {
     return time >= from && time < until;
   });
   if (lines.some((line) => line.length > 16384 || unsafe(line))) return null;
+  // Job timestamps lose the fraction of a second. A diagnostic upload can
+  // start in the same second in which the failed command exited.
+  const exit = lines.findLastIndex((line) => line.includes('##[error]Process completed with exit code '));
+  if (exit >= 0 && lines[exit + 1]?.includes('##[group]Run ')) lines.length = exit + 1;
+  // The OCR builder invokes the language downloader in a child process. Two stack
+  // traces separate the transfer failure from the runner's final exit code.
+  if (step.name === 'Prepare PDF, OCR and model files') {
+    const end = lines.slice(-48).map((line) => line.replace(/^\S+ /, ''));
+    const outage = /^Error: [a-z][a-z0-9_]*: (429|50[0234]|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|UND_ERR_(?:SOCKET|(?:CONNECT|HEADERS|BODY)_TIMEOUT))$/;
+    const index = end.findLastIndex((line) => outage.test(line));
+    if (
+      index >= 0 &&
+      /^\s+at (?:bundle|languageFile) \(file:\/\/\/.*\/scripts\/languages\.mjs:\d+:\d+\)$/.test(end[index + 1]) &&
+      end.slice(index + 2).some((line) => /^Error: Command failed: node .*[/\\]scripts[/\\]languages\.mjs bundle fast /.test(line))
+    )
+      return 'temporary language download failure';
+  }
   const tail = lines.slice(-16).join('\n');
   if (!interrupted.test(tail)) return null;
   if (cargo && !/error: failed to (?:download|fetch)|failed to get .* as a dependency/i.test(tail)) return null;

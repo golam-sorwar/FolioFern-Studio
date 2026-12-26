@@ -517,3 +517,26 @@ test('owner trial recovery stops when evidence changes or an artifact would coll
     deepStrictEqual(s.posts, []);
   }
 });
+
+test('a language download outage can be followed by two nested Node error stacks', async () => {
+  const step = transfer('Prepare PDF, OCR and model files');
+  function evidence(status, extra = '', from = 'languages.mjs', caller = 'bundle') {
+    const lines = [
+      'Error: ara: ' + status,
+      '    at ' + caller + ' (file:///home/runner/work/repo/scripts/' + from + ':52:24)',
+      'Error: Command failed: node /home/runner/work/repo/scripts/languages.mjs bundle fast /tmp/tessdata ara',
+      ...Array(21).fill('    at a caller'),
+      extra,
+      '##[error]Process completed with exit code 1.',
+      '##[group]Run actions/upload-artifact@v7',
+      ...Array(24).fill('    diagnostic upload setup'),
+    ];
+    return log(lines.join('\n2026-01-01T12:00:01.1234567Z '));
+  }
+  strictEqual((await planRetry(run, [step], evidence(503)))?.jobId, job.id);
+  for (const status of [429, 503, 'UND_ERR_SOCKET', 'EAI_AGAIN'])
+    strictEqual((await planRetry(run, [step], evidence(status, '', 'languages.mjs', 'languageFile')))?.jobId, job.id);
+  for (const get of [evidence(403), evidence(404), evidence(501), evidence(505), evidence(503, 'checksum mismatch'), evidence(503, '', 'other.mjs')])
+    strictEqual(await planRetry(run, [step], get), null);
+  strictEqual(await planRetry(run, [transfer('Rust tests')], evidence(503)), null);
+});

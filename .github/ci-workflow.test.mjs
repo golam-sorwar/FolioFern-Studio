@@ -108,7 +108,15 @@ test('the thread count stays numeric even with coloured command output', () => {
 test('Windows uses the existing OpenSSL only when it supports the test commands', () => {
   const block = workflow.match(/          checkers=\([\s\S]*?retry choco install -y "\$\{checkers\[@\]\}"/)?.[0];
   ok(block);
-  for (const [command, install] of [['echo OpenSSL 3.2.0 ocsp', false], ['echo OpenSSL 3.2.0', true], ['echo LibreSSL', true], ['return 1', true]]) {
+  const tools = 'ca crl ocsp pkcs12 req ts x509';
+  for (const [command, install] of [
+    ['echo OpenSSL 3.2.0 ' + tools, false],
+    ['echo OpenSSL 4.1.1 ' + tools, false],
+    ['echo OpenSSL 4.1.1 ' + tools.replace('ts', ''), true],
+    ['echo OpenSSL 3.2.0 ocsp', true],
+    ['echo LibreSSL ' + tools, true],
+    ['return 1', true],
+  ]) {
     const script = 'openssl() { ' + command + '; }\nretry() { printf "%s " "$@"; }\n' + block;
     const result = execFileSync('bash', ['-euc', script], { encoding: 'utf8' });
     match(result, /nasm qpdf poppler tesseract/);

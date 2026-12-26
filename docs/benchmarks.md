@@ -68,3 +68,7 @@ On the same machine the debug harness and direct workers used 165 MiB at baselin
 ## Continuous integration
 
 On Apple silicon with four build jobs and four test threads, 1,502 Rust tests took 269.6 seconds with Cargo. Two runs against the same programs with nextest took 160.1 and 153.3 seconds. With external libraries retained, the workspace compile samples were 128.3, 115.7 and 113.8 seconds before setting the CI development profile for the imaging and resize packages to level 1, and 92.4 and 84.0 seconds afterwards. These samples exclude hosted queues, setup, browser tests and packaging.
+
+The two-package experiment missed the restoration test’s 60-second deadline on Linux with the optional models installed. CI now keeps imaging at level 2, runs that test on its own and uses level 1 only for resizing. The two-package compile times above do not measure this configuration.
+
+With the revised settings on Apple silicon, four nextest threads ran all 1,502 enabled tests in 157.7 seconds. This run used the local translation and restoration models and the media engine. The model installation and use test took 7.1 seconds. These times exclude compilation.

@@ -16,11 +16,12 @@ slow-timeout = "120s"
 filter = 'test(export_bindings_)'
 test-group = "bindings"
 
-# These measure how fast something answers, so nothing else may run beside them.
+# Keep the model restoration job and timing checks free of competing processes.
 [[profile.default.overrides]]
 filter = '''
 (package(=ff-broker) & (
-  test(=a_long_comparison_does_not_hold_up_other_clicks)
+  test(=local_models_are_added_used_and_removed)
+  | test(=a_long_comparison_does_not_hold_up_other_clicks)
   | test(=cancel_pause_and_conflicts)
   | test(=stopping_a_running_task_is_heard_at_once)))
 | (package(=ff-jobs) & test(=cancelling_is_heard_at_once_and_keeps_what_was_copied))
