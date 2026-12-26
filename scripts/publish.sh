@@ -116,14 +116,16 @@ required_ci_jobs=(
   "preflight"
   "lint (ubuntu-24.04, --features ff-worker/heif)"
   "lint (windows-2022)"
+  "lint (macos-15)"
   "test (ubuntu-24.04, true, linux-x64)"
   "test (macos-15, false, macos-apple-silicon)"
   "test (windows-2022, false)"
 )
 
 # Never substitute a green run from another commit or an untrusted trigger.
+ci_url="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$PROMOTE_SHA&branch=main&event=workflow_dispatch"
 for ((attempt=0; ; attempt++)); do
-  runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$PROMOTE_SHA&branch=main&event=workflow_dispatch")
+  runs=$(gh api "$ci_url")
   state=$(jq -er 'if .total_count == 0 then "missing" else .workflow_runs[0].conclusion // "pending" end' <<< "$runs")
   case "$state" in
     success)
@@ -138,7 +140,9 @@ for ((attempt=0; ; attempt++)); do
         end' <<< "$runs")
       [ "$ci_check" = ok ] || stop "CI run on $PROMOTE_SHA rejected: $ci_check."
       run_id=$(jq -er '.workflow_runs[0].id' <<< "$runs")
-      jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs?per_page=100")
+      ci_attempt=$(jq -er '.workflow_runs[0].run_attempt' <<< "$runs")
+      [[ "$run_id" =~ ^[1-9][0-9]*$ && "$ci_attempt" =~ ^[1-9][0-9]*$ ]] || stop "Invalid CI run or attempt."
+      jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/attempts/$ci_attempt/jobs?per_page=100")
       ci_jobs_total=$(jq -r '.total_count // (.jobs | length)' <<< "$jobs")
       (( ci_jobs_total <= 100 )) || stop "CI run $run_id reported more than 100 jobs."
       for job_name in "${required_ci_jobs[@]}"; do
@@ -199,12 +203,14 @@ diff <(printf '%s\n' "$expected_payload_sorted") <(printf '%s\n' "$manifest_entr
 check_release() {
   local release state names
   release=$(gh api "repos/$GITHUB_REPOSITORY/releases/$PROMOTE_DRAFT_ID")
-  state=$(jq -r --arg id "$PROMOTE_DRAFT_ID" --arg tag "$tag" --arg sha "$PROMOTE_SHA" --argjson draft "$1" '
+  state=$(jq -r --rawfile notes docs/release-notes.md --arg id "$PROMOTE_DRAFT_ID" --arg tag "$tag" --arg sha "$PROMOTE_SHA" --argjson draft "$1" '
     if (.id | tostring) != $id then "it has another ID than PROMOTE_DRAFT_ID"
     elif .tag_name != $tag then "it is for \(.tag_name)"
     elif .draft != $draft then (if .draft then "it is still a draft" else "it is already published" end)
     elif .prerelease != false then "it is marked as a pre-release"
     elif .target_commitish != $sha then "it belongs to another commit"
+    elif .name != ("QuireHut " + ($tag | ltrimstr("v"))) then "release title changed"
+    elif (.body | gsub("\r\n"; "\n") | sub("\n+$"; "")) != ($notes | sub("\n+$"; "")) then "release notes changed"
     else "ok"
     end' <<< "$release")
   [ "$state" = ok ] || stop "Release $PROMOTE_DRAFT_ID rejected: $state."
@@ -227,6 +233,18 @@ cmp "$files/SHA256SUMS.txt" "$got/SHA256SUMS.txt" || stop "The checksums are not
 check_main_head
 check_unpublished
 check_release true
+# A rerun can replace a verdict while the installers are being downloaded.
+same_attempt() {
+  jq -e --arg id "$1" --arg attempt "$2" --arg sha "$PROMOTE_SHA" '
+    (.id | tostring) == $id and (.run_attempt | tostring) == $attempt and
+    .head_sha == $sha and .status == "completed" and .conclusion == "success"
+  ' >/dev/null
+}
+gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PROMOTE_RUN_ID" | same_attempt "$PROMOTE_RUN_ID" "$PROMOTE_RUN_ATTEMPT" ||
+  stop "Draft evidence changed during verification."
+gh api "$ci_url" | jq -e '.workflow_runs[0]' | same_attempt "$run_id" "$ci_attempt" ||
+  stop "CI evidence changed during verification."
+if [[ -n "${CONTROLLER:-}" ]]; then node .github/release-authority.mjs; fi
 
 gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$PROMOTE_DRAFT_ID" -F draft=false -f make_latest=true >/dev/null
 

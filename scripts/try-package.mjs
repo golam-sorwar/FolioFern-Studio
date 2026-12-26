@@ -2,10 +2,11 @@
 // Installs a finished installer on a throw-away machine and uses it: `node scripts/try-package.mjs windows-x64`.
 // Meant for build servers. It changes the computer it runs on.
 import { measureIdle } from '../tests/fixtures/mac-idle.mjs';
+import { checkProfile, manifests, verifyInstaller } from '../tests/fixtures/upgrade.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createReadStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,22 +20,22 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const { platform } = process;
 
 // A person who updates has an earlier version, with settings and a list of files. Both must survive.
-const former = 'https://github.com/golam-sorwar/QuireHut/releases/download/v0.4.0';
-const earlier = mkdtempSync(join(tmpdir(), 'ff-old-'));
-const old = async (end) => {
+const old = async (version, end) => {
+  const former = `https://github.com/golam-sorwar/QuireHut/releases/download/v${version}`;
+  const earlier = mkdtempSync(join(tmpdir(), 'ff-old-'));
   const n = `QuireHut-${name}${end}`;
-  const get = async (f) => {
-    for (let i = 1; ; i++) {
-      const a = await fetch(`${former}/${f}`).catch((e) => ({ ok: false, status: e.message }));
-      if (a.ok) return Buffer.from(await a.arrayBuffer());
-      if (i === 4) throw new Error(`${f}: ${a.status}`);
-      await wait(5000 * i);
-    }
+  const get = (f, limit) => {
+    const target = join(earlier, f);
+    run('curl', [
+      '--proto', '=https', '--proto-redir', '=https', '-fsSL', '--retry', '3', '--max-time', '300',
+      '--max-filesize', String(limit), '-o', target, `${former}/${f}`,
+    ]);
+    return target;
   };
-  const [data, sums] = [await get(n), String(await get('SHA256SUMS.txt'))];
-  assert.ok(sums.includes(`${createHash('sha256').update(data).digest('hex')}  ${n}`), `${n} is not the published file`);
-  writeFileSync(join(earlier, n), data);
-  return join(earlier, n);
+  const sums = readFileSync(get('SHA256SUMS.txt', 1 << 20));
+  const installer = get(n, 1 << 30);
+  await verifyInstaller(n, createReadStream(installer), sums, manifests[version]);
+  return installer;
 };
 const image = (f, app) => {
   const at = mkdtempSync(join(tmpdir(), 'ff-dmg-'));
@@ -45,23 +46,51 @@ const image = (f, app) => {
 };
 const base = { linux: join(homedir(), '.config'), darwin: join(homedir(), 'Library/Application Support'), win32: process.env.APPDATA }[platform];
 const config = join(base, 'studio.foliofern.desktop');
-const kept = { theme: 'dark', keepRecents: true, author: 'Reviewer' };
+assert.ok(!existsSync(config), 'Installer tests require a disposable machine without an existing profile');
+const kept = { theme: 'dark', keepRecents: true, author: 'Reviewer', units: 'in', favourites: ['merge'] };
 const listed = join(root, 'crates/pdf/tests/made/writer.pdf');
-if (platform === 'linux') run('sudo', ['apt-get', 'install', '-y', '--no-install-recommends', await old('.deb')]);
-else if (platform === 'darwin') image(await old('.dmg'), 'QuireHut.app');
+const previousPage = join(root, 'crates/pdf/tests/made/report.pdf');
+const portablePage = join(root, 'crates/pdf/tests/made/columns.pdf');
+const originals = [listed, previousPage, portablePage].map((path) => [path, readFileSync(path)]);
+const dir = platform === 'linux' ? '/usr/bin' : platform === 'darwin' ? '/Applications/QuireHut.app/Contents/MacOS' : join(process.env.LOCALAPPDATA, 'QuireHut');
+const exe = platform === 'win32' ? '.exe' : '';
+const cli = join(dir, `quirehut-cli${exe}`);
+const app = join(dir, `QuireHut${exe}`);
+const settings = () => JSON.parse(readFileSync(join(config, 'settings.json'), 'utf8'));
+const history = () => (existsSync(join(config, 'history.json')) ? JSON.parse(readFileSync(join(config, 'history.json'), 'utf8')) : []);
+const installMac = (served) =>
+  run('bash', [join(root, 'packaging/install-mac.sh')], { env: { ...process.env, QUIREHUT_FROM: `file://${served}`, QUIREHUT_QUIET: '1' } });
+const installDeb = (path) => run('sudo', ['apt-get', 'install', '-y', '--no-install-recommends', path]);
+if (platform === 'linux') installDeb(await old('0.4.0', '.deb'));
+else if (platform === 'darwin') image(await old('0.4.0', '.dmg'), 'QuireHut.app');
 else {
-  run(await old('-setup.exe'), ['/S']);
+  run(await old('0.4.0', '-setup.exe'), ['/S']);
   assert.ok(existsSync(join(process.env.LOCALAPPDATA, 'QuireHut', 'uninstall.exe')), 'the earlier version was not installed');
 }
 mkdirSync(config, { recursive: true });
 writeFileSync(join(config, 'settings.json'), JSON.stringify(kept));
 writeFileSync(join(config, 'recents.json'), JSON.stringify([listed]));
 
-const expectedVersion = JSON.parse(readFileSync(join(root, 'apps/desktop/package.json'), 'utf8')).version;
-let dir;
+// Let the published program migrate the legacy list and record real visits before upgrading.
+if (platform === 'linux') installDeb(await old('1.0.0', '.deb'));
+else if (platform === 'darwin') installMac(dirname(await old('1.0.0', '.dmg')));
+else run(await old('1.0.0', '-setup.exe'), ['/S']);
+assert.equal(execFileSync(cli, ['--version'], { encoding: 'utf8' }).trim(), 'quirehut-cli 1.0.0');
+close(await open(app, previousPage));
+await wait(2000);
 if (platform === 'linux') {
-  run('sudo', ['apt-get', 'install', '-y', '--no-install-recommends', file('.deb')]);
-  dir = '/usr/bin';
+  const portable = await old('1.0.0', '.AppImage');
+  run('chmod', ['+x', portable]);
+  close(await open(portable, portablePage));
+  await wait(2000);
+}
+const visits = history();
+assert.ok(visits.some((entry) => entry.path === listed), 'The previous release lost the legacy list');
+assert.ok(visits.some((entry) => entry.path === previousPage && entry.at > 0), 'The previous release did not record a visit');
+checkProfile(kept, settings(), [], visits);
+const expectedVersion = JSON.parse(readFileSync(join(root, 'apps/desktop/package.json'), 'utf8')).version;
+if (platform === 'linux') {
+  installDeb(file('.deb'));
 } else if (platform === 'darwin') {
   // The command from the README, fed with the image that was just built.
   const served = mkdtempSync(join(tmpdir(), 'ff-serve-'));
@@ -69,12 +98,12 @@ if (platform === 'linux') {
   const n = `QuireHut-${name}.dmg`;
   writeFileSync(join(served, n), data);
   writeFileSync(join(served, 'SHA256SUMS.txt'), `${'0'.repeat(64)}  ${n}\n`);
-  const install = () =>
-    run('bash', [join(root, 'packaging/install-mac.sh')], { env: { ...process.env, QUIREHUT_FROM: `file://${served}`, QUIREHUT_QUIET: '1' } });
+  const install = () => installMac(served);
   const info = '/Applications/QuireHut.app/Contents/Info.plist';
   const previous = readFileSync(info);
   assert.throws(install, 'a changed download was accepted');
   assert.deepEqual(readFileSync(info), previous, 'a bad download changed the installed app');
+  checkProfile(kept, settings(), visits, history());
   writeFileSync(join(served, 'SHA256SUMS.txt'), `${createHash('sha256').update(data).digest('hex')}  ${n}\n`);
   install();
   // A stale release link must not replace a newer install.
@@ -112,16 +141,13 @@ if (platform === 'linux') {
     run('spctl', ['--assess', '--type', 'execute', '--verbose', '/Applications/QuireHut.app']);
   }
   assert.equal(installedVersion(), expectedVersion, 'the disk image has a different version');
-  dir = '/Applications/QuireHut.app/Contents/MacOS';
 } else {
   run(file('-setup.exe'), ['/S']);
-  dir = join(process.env.LOCALAPPDATA, 'QuireHut');
   for (let i = 0; i < 60 && !existsSync(join(dir, 'quirehut-cli.exe')); i++) await wait(1000);
 }
 console.log(readdirSync(dir).filter((f) => /quirehut/i.test(f)));
-const exe = platform === 'win32' ? '.exe' : '';
-const cli = join(dir, `quirehut-cli${exe}`);
 assert.equal(execFileSync(cli, ['--version'], { encoding: 'utf8' }).trim(), `quirehut-cli ${expectedVersion}`);
+checkProfile(kept, settings(), visits, history());
 
 // The engine, the worker and the fonts must all be found from the installed place.
 const work = mkdtempSync(join(tmpdir(), 'ff-try-'));
@@ -174,9 +200,8 @@ function close(child) {
   if (platform === 'linux') process.kill(-child.pid);
   else child.kill();
 }
-const history = () => (existsSync(join(config, 'history.json')) ? JSON.parse(readFileSync(join(config, 'history.json'), 'utf8')) : []);
 /** What a Linux computer was doing when the file did not open, and which part of the desktop held it up. */
-async function why(f, a) {
+async function why(f, a, opened) {
   const tell = (c) => console.log(execFileSync('bash', ['-c', `${c} 2>&1 || true`], { encoding: 'utf8' }));
   tell(`ls -la ${config} /dev/dri; env | grep -E 'XDG|DBUS|WEBKIT'; ps -eo pid,etimes,stat,wchan:20,cmd | grep -iE 'quirehut|webkit|portal|dbus' | cut -c1-200`);
   for (const env of [{ WEBKIT_DISABLE_DMABUF_RENDERER: '1' }, { DBUS_SESSION_BUS_ADDRESS: 'disabled:' }, { GTK_USE_PORTAL: '0', GDK_DEBUG: 'no-portals' }]) {
@@ -188,9 +213,9 @@ async function why(f, a) {
     await wait(2000);
   }
 }
-const opened = (since) => history().some((e) => e.path === page && e.at >= Math.floor(since / 1000));
 /** Starts the application with a file, waits until the file is open, and leaves it alone for a while. */
-async function open(app) {
+async function open(app, page) {
+  const opened = (since) => history().some((e) => e.path === page && e.at >= Math.floor(since / 1000));
   const [f, a] = platform === 'linux' ? ['xvfb-run', ['-a', app, page]] : [app, [page]];
   // Without FUSE, an AppImage unpacks itself first.
   const child = spawn(f, a, { stdio: 'inherit', detached: platform === 'linux', env: { ...process.env, APPIMAGE_EXTRACT_AND_RUN: '1' } });
@@ -202,7 +227,7 @@ async function open(app) {
   const took = Date.now() - since;
   if (ended === null && !opened(since) && platform === 'linux') {
     close(child);
-    await why(f, a);
+    await why(f, a, opened);
   }
   assert.equal(ended, null, `the application ended on its own (${ended})`);
   assert.ok(opened(since), `the file was not open after ${took} ms`);
@@ -213,10 +238,11 @@ async function open(app) {
 }
 if (platform === 'linux') {
   run('chmod', ['+x', file('.AppImage')]);
-  close(await open(file('.AppImage')));
+  close(await open(file('.AppImage'), page));
   await wait(2000);
+  checkProfile(kept, settings(), visits, history());
 }
-const child = await open(join(dir, `QuireHut${exe}`));
+const child = await open(app, page);
 try {
   if (platform === 'darwin') run('screencapture', ['-x', shot]);
   if (platform === 'win32')
@@ -234,9 +260,24 @@ try {
   close(child);
 }
 await wait(2000);
-for (const [k, v] of Object.entries(kept))
-  assert.deepEqual(JSON.parse(readFileSync(join(config, 'settings.json'), 'utf8'))[k], v, `the update lost the setting ${k}`);
+checkProfile(kept, settings(), visits, history());
 const seen = history().map((e) => e.path);
 assert.ok(seen.includes(page) && seen.includes(listed), `the update lost the history: ${seen}`);
-console.log('Updated from 0.4.0 with its settings and history, converted, opened and stayed open.');
+// Exercise the candidate's legacy importer too. The published app already migrated the first fixture.
+const backup = mkdtempSync(join(base, 'quirehut-upgrade-'));
+renameSync(config, join(backup, 'upgraded'));
+try {
+  mkdirSync(config);
+  writeFileSync(join(config, 'settings.json'), JSON.stringify(kept));
+  writeFileSync(join(config, 'recents.json'), JSON.stringify([listed]));
+  close(await open(app, page));
+  await wait(2000);
+  checkProfile(kept, settings(), [], history());
+  assert.ok(history().some((entry) => entry.path === listed), 'The candidate lost the legacy list');
+} finally {
+  if (existsSync(config)) renameSync(config, join(backup, 'migrated'));
+  renameSync(join(backup, 'upgraded'), config);
+}
+for (const [path, bytes] of originals) assert.ok(readFileSync(path).equals(bytes), 'An existing file changed during the upgrade');
+console.log(`Updated from 0.4.0 through 1.0.0 to ${expectedVersion} with settings and history, converted, opened and stayed open.`);
 process.exit(0);

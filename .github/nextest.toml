@@ -1,0 +1,45 @@
+# How ci.yml runs the Rust tests: each in a process of its own, those of all packages side by side.
+nextest-version = "0.9.150"
+
+# The binding generator uses a process-local lock. Exports also write shared dependencies.
+[test-groups.bindings]
+max-threads = 1
+
+[profile.default]
+fail-fast = false
+# A second try would hide a test that fails now and then.
+retries = 0
+# Only says that a test is slow. It never ends one.
+slow-timeout = "120s"
+
+[[profile.default.overrides]]
+filter = 'test(export_bindings_)'
+test-group = "bindings"
+
+# Keep the model restoration job and timing checks free of competing processes.
+[[profile.default.overrides]]
+filter = '''
+(package(=ff-broker) & (
+  test(=local_models_are_added_used_and_removed)
+  | test(=a_long_comparison_does_not_hold_up_other_clicks)
+  | test(=cancel_pause_and_conflicts)
+  | test(=stopping_a_running_task_is_heard_at_once)))
+| (package(=ff-jobs) & test(=cancelling_is_heard_at_once_and_keeps_what_was_copied))
+'''
+threads-required = "num-test-threads"
+priority = -100
+
+# Works with two programs at once.
+[[profile.default.overrides]]
+filter = 'test(=fifty_heavy_tasks_never_run_more_than_the_profile_allows)'
+threads-required = 2
+priority = 100
+
+# The longest start first, so that none of them is left over at the end.
+[[profile.default.overrides]]
+filter = '''
+test(=recognition_through_the_whole_application)
+| test(=small_figures_of_a_scan_stay_readable)
+| test(=streaming_mbox_exports_over_2000_messages_as_a_stable_snapshot)
+'''
+priority = 100

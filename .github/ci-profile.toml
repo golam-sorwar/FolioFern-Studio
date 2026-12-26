@@ -1,0 +1,3 @@
+# The test profile inherits dev. Keep the workspace level for the image restoration kernels.
+[profile.dev.package.ff-resize]
+opt-level = 1

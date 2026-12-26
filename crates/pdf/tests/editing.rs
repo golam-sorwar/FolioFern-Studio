@@ -10,10 +10,13 @@ const MADE: [(&str, &[u8]); 4] = [
     ("typeset", include_bytes!("made/typeset.pdf")),
     ("report", include_bytes!("made/report.pdf")),
 ];
-fn made(n: &str) -> Doc {
+/// The result must not depend on the fonts of the computer, nor on which test runs first.
+fn only_bundled_fonts() {
     static ONCE: std::sync::Once = std::sync::Once::new();
-    // The result must not depend on the fonts of the computer that runs the tests.
     ONCE.call_once(|| std::env::set_var("FF_NO_SYSTEM_FONTS", "1"));
+}
+fn made(n: &str) -> Doc {
+    only_bundled_fonts();
     Doc::open(MADE.iter().find(|m| m.0 == n).unwrap().1, None).unwrap()
 }
 fn block(d: &Doc, find: &str) -> TextBlock {
@@ -405,6 +408,7 @@ fn links_follow_their_words() {
 
 /// A page with this content, an own font resource and an optional group.
 fn hand(content: &str, rotate: i64, group: Option<&str>) -> Doc {
+    only_bundled_fonts();
     let mut d = Doc::blank();
     let p = ff_pdf::pages::blank_page(&mut d, 400.0, 400.0, None).unwrap();
     d.set_pages(&[p]).unwrap();
@@ -882,6 +886,7 @@ fn long_words_are_split_on_request() {
 /// Columns that hold one text: words move from each to the next, and back.
 #[test]
 fn linked_columns_share_their_text() {
+    only_bundled_fonts();
     let src: &[u8] = include_bytes!("made/columns.pdf");
     let mut d = Doc::open(src, None).unwrap();
     let all = inspect::page_content(&d, 0).unwrap().blocks;

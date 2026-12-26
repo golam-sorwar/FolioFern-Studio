@@ -34,7 +34,13 @@ fn page(d: &mut Doc, lines: &[(f64, &str)], space: Option<lopdf::ObjectId>) -> l
     d.set_page_content(p, text.into_bytes()).unwrap();
     p
 }
+/// The result must not depend on the fonts of the computer, nor on which test runs first.
+fn only_bundled_fonts() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| std::env::set_var("FF_NO_SYSTEM_FONTS", "1"));
+}
 fn document(second: &[(f64, &str)], coloured: bool) -> Doc {
+    only_bundled_fonts();
     let mut d = Doc::blank();
     let rgb = d.d.add_object(Object::Array(vec![name("CalRGB"), {
         let mut c = Dictionary::new();
@@ -302,7 +308,7 @@ fn lines_without_room_are_counted_and_stay_until_somebody_chooses() {
 /// Embedded fonts of files from other programs work on the next page as well.
 #[test]
 fn letters_of_embedded_fonts_arrive_on_the_next_page() {
-    std::env::set_var("FF_NO_SYSTEM_FONTS", "1");
+    only_bundled_fonts();
     let mut tried = vec![];
     for (n, b) in [
         ("writer", &include_bytes!("made/writer.pdf")[..]),

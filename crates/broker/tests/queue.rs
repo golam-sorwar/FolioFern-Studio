@@ -373,11 +373,32 @@ const REST: usize = 40;
 /// Runs in a process of its own, which the test below kills.
 fn child_that_is_killed(home: &Path) {
     let a = open(home);
-    a.start(
-        json!([{"op":"resize","width":300},{"op":"encode","format":"png"}]),
-        "balanced",
-    )
-    .unwrap();
+    let job = a
+        .start(
+            json!([{"op":"resize","width":300},{"op":"encode","format":"png"}]),
+            "balanced",
+        )
+        .unwrap();
+    // The folder also holds temporary files. The broker records each result
+    // before it emits the corresponding completion event.
+    loop {
+        let completed: std::collections::HashSet<_> = a
+            .desk
+            .heard
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|(_, event)| match event {
+                Event::Job(e) if e.job == job && e.item.state == JobState::Completed => Some(e.index),
+                _ => None,
+            })
+            .collect();
+        if completed.len() >= 5 {
+            fs::write(home.join("ready"), b"").unwrap();
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
     std::thread::sleep(Duration::from_secs(120));
 }
 #[test]
@@ -386,7 +407,7 @@ fn a_batch_goes_on_after_the_application_was_killed() {
         return child_that_is_killed(Path::new(&home));
     }
     let t = tempfile::tempdir().unwrap();
-    let out = t.path().join("out");
+    let ready = t.path().join("ready");
     fs::create_dir_all(t.path().join("in")).unwrap();
     for i in 0..REST {
         fs::write(t.path().join(format!("in/p{i:02}.jpg")), picture(900, 600)).unwrap();
@@ -398,7 +419,11 @@ fn a_batch_goes_on_after_the_application_was_killed() {
         .spawn()
         .unwrap();
     let began = Instant::now();
-    while fs::read_dir(&out).map_or(0, |d| d.count()) < 5 {
+    while !ready.exists() {
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "the batch ended before the interruption"
+        );
         assert!(began.elapsed() < Duration::from_secs(60));
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -409,7 +434,7 @@ fn a_batch_goes_on_after_the_application_was_killed() {
     assert_eq!((l.as_array().unwrap().len(), &l[0]["files"]), (1, &json!(REST)), "{l}");
     assert_eq!((&l[0]["name"], &l[0]["folder"]), (&json!("p00.jpg"), &json!("out")));
     let done = l[0]["done"].as_u64().unwrap() as usize;
-    assert!((4..REST).contains(&done), "{done}");
+    assert!((5..REST).contains(&done), "{done}");
     assert!(!l.to_string().contains(t.path().to_str().unwrap()), "no place is shown");
     let j = a.call(json!({"do":"resume","id":l[0]["id"]})).unwrap();
     let s = a.over(j.as_str().unwrap(), 120);

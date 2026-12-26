@@ -4,13 +4,29 @@ This page is for maintainers preparing releases. If you are downloading QuireHut
 
 Operating system publisher checks are separate from Tauri updater signatures.
 
+## Prepare and Publish Release
+
+On `main`, check the version in the manifests, changelog and release notes. Complete the acceptance checklist or record the outstanding manual risks before authorising publication. In **Actions → Prepare and Publish Release → Run workflow**, select `main` and enter the version without a leading `v`. Leave publication off for a verified private draft. Select publication only to authorise making that exact version public after verification.
+
+The workflow checks the owner and frozen commit, reuses matching production CI or runs it, and requests one private draft including Intel Mac. It checks all installer jobs, files, release notes, checksums and signed update entries. It can recover a confirmed infrastructure interruption before a draft write. With authorisation it promotes the verified draft without rebuilding and downloads the public files again. A later owner dispatch can promote an existing verified private draft while the original artifacts are available. If a promotion was attempted, inspect its outcome before using the manual procedure. Publication is never retried automatically.
+
+The installer checks on disposable runners use checksum-pinned earlier releases. They open synthetic documents in 1.0.0, install the candidate and check the settings and file history again. They also check the candidate with a separate legacy profile. These checks do not establish that a live update works on every user device.
+
+Before the first automated release, set up the download metadata PR once.
+
+1. In **Settings → Environments**, create `release-metadata`. Under **Deployment branches and tags**, select **Selected branches and tags** and allow only the branch `main`.
+2. Create a fine-grained personal access token for the repository owner. Limit access to QuireHut. Grant **Actions** read access and **Contents** and **Pull requests** read and write access. Keep the existing review rules. When code-owner review is required, a second eligible code owner must review the PR. Its author cannot approve it.
+3. Save the token as the environment secret `RELEASE_PR_TOKEN` in `release-metadata`. Keep it out of repository and organisation secrets. The website job needs this credential to open the PR under the owner’s identity.
+
+Publication and the website have separate results in the report. Without the token, the website step stops before writing a branch. The metadata PR changes the README sizes and the download index, follows the normal checks and independent approval rules and waits for Pages. After a timeout, use **Re-run failed jobs** on the original release run. If the metadata PR is already merged and its commit is still at the tip of `main`, the website job verifies the files and Pages without writing anything. A later unrelated commit stops this check.
+
 ## Trial builds and releases
 
 In **Actions → release → Run workflow**, leave all options off for a trial on Linux, Windows and Apple silicon. Select **Include Intel Mac in a trial** to test all four targets on a branch or before freezing `main`. On a frozen release commit on `main`, a single run with **Create a private draft only** checked builds, signs, and runs every installer test on all four targets (including Intel Mac) and creates the private draft only if every platform passes — so a separate Intel trial on the identical frozen commit is unnecessary.
 
 To publish, never turn on the draft option and the promotion option in the same run. After reviewing and accepting the private draft, open **Actions → release → Run workflow** on **main**, check **Promote an accepted draft run without rebuilding**, and enter all five values printed in the draft run summary: `promote_run_id`, `promote_run_attempt`, `promote_sha`, `promote_draft_id`, and `promote_manifest_sha256`. Promotion never rebuilds, re-signs, creates a draft, or replaces files. It downloads the exact `installer-*` artifacts from that draft run within the 7-day retention window, verifies the updater signatures, reconstructs `latest.json` and `SHA256SUMS.txt`, asserts the digest matches `promote_manifest_sha256`, and promotes the draft only if `main` has not moved, the version tag does not exist yet and all required jobs passed. It compares the checksum of every file in the draft just before and just after publishing. A draft run and a promotion never write to a release at the same time.
 
-Use a new version with matching release notes. Before promoting, open **Actions → ci → Run workflow**, select `main` and start the full suite. Publication requires a successful manual run on the exact release commit, including every platform job. If `main` changes, run the suite again and create a new draft for the new commit. The workflow rejects an already published version before building or promoting. If CI is still running, promotion waits up to 30 minutes and checks that `main` has not moved before making the draft public. If the wait expires, re-run the failed publish job once CI passes. The draft stays private until all checks pass.
+Use a new version with matching release notes. Before promoting, open **Actions → ci → Run workflow**, select `main` and start the full suite. Publication requires a successful manual run on the exact release commit, including every platform job. If `main` changes, review the stale private draft and resolve it before creating a new draft on a freshly verified commit. Existing releases are never overwritten. The workflow rejects an already published version before building or promoting. If CI is still running, promotion waits up to 30 minutes and checks that `main` has not moved before making the draft public. If the wait expires, re-run the failed publish job once CI passes. The draft stays private until all checks pass.
 
 The Mac release jobs use installed tools when available and build missing NASM or pkgconf from checksum-verified sources in the runner’s temporary directory. They require no Homebrew installation.
 

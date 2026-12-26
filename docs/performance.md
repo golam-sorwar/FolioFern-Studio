@@ -92,3 +92,7 @@ Error rates on synthetic pages of four lines. The degraded copy has half the res
 | Bengali | 0.7% | 4.5% | 0.7% | 4.5% |
 
 Use `FF_PROFILE=debug node scripts/measure.mjs --long` to sample memory after each ten openings, check that the viewer stops once no document remains and render a tile again. When all document sessions are closed the viewer now becomes eligible for shutdown after ten seconds of inactivity. The broker checks every five seconds. Open sessions keep the selected resource profile.
+
+## Continuous integration
+
+The [local build and test measurements](benchmarks.md#continuous-integration) cover Rust checks on Apple silicon. Hosted runners vary in speed and availability. The job summary separates waiting for a runner from time spent on the job. The compiler report records which libraries needed work even on a cache hit.

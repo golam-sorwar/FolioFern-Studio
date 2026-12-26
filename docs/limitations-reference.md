@@ -101,7 +101,7 @@ On Linux and macOS the folders a copy stands in are also written to the drive be
 ## Not verified
 
 - **Network block on Windows:** Linux and macOS refuse connections to the process that opens documents. On macOS, a worker started by itself applies the denying profile and a subprocess test confirmed IPv4, IPv6 and UDP network access fail while local files still open. Linux seccomp and Windows were not run on this host. Windows has no such block yet; building one needs a Windows computer to test it. That process contains no code for networking, and every build checks this.
-- **macOS and Windows:** the 0.6.0 packages passed automatic checks of installing, updating, converting and opening a PDF. Nobody has used the application there by hand.
+- **macOS and Windows:** the 1.0.0 installers passed automated checks for installation over an older version, conversion and opening a PDF. Manual testing and a full update through the app on real machines remain unverified.
 - **Linux with a broken desktop portal:** when `xdg-desktop-portal` is installed but never answers, the window appears after about 30 seconds. GTK waits for it before QuireHut has any say.
 - **Installers** are not signed or notarised, so both systems ask for confirmation at the first start.
 - **Screen readers:** names, roles and keyboard order are tested automatically. VoiceOver and NVDA have not been used.
