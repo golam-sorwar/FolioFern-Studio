@@ -204,7 +204,7 @@ If a row or column is divided in the wrong place, use **Choose tables in a PDF**
 
 Under **Other formats**, choose **Markdown with its files** and check the ZIP entries before saving. Pictures, file links, bibliographies and supported chart and map data can be included. Naming a file in a paragraph or ordinary code block does not attach it.
 
-Choose **Markdown Studio** on **Home** or under **All tools**, then a new document, a template or **Open…**. Four buttons switch between reading, the source, both side by side, and the printed pages. The place you were at stays.
+Choose **Markdown Studio** on **Home** or under **All tools**, then a new document, a template or **Open…**. Four buttons switch between reading, the source, both side by side, and the printed pages. Press **Alt+Shift+V** (**⌥⇧V** on Mac) to move to the next view.
 
 - **Write:** colours, lists that go on with Enter, Tab to indent, and `/` in an empty line for tables, code, boxes and more. `Ctrl K` finds every command. Shortcuts can be changed in Settings.
 - **Undo typing** one word at a time. In a very large document, Undo can take back several words together while the preview catches up. Use **Redo** to bring them back.
@@ -312,7 +312,7 @@ Dates follow the chosen date convention, so `01/02/2025` read as day/month or mo
 
 Open **Settings → Updates** to check for a newer version by hand. QuireHut contacts GitHub Releases only when you ask, or once a day if **Check automatically** is on. Both network options are off by default. **Download in the background** downloads an offered update while you keep working; you still choose when to install it.
 
-The section shows the new version and its release notes, download progress and **Cancel**. Before installing, QuireHut checks that the update is genuine, asks you to confirm, and stops if a running job, transfer or unsaved change would be lost. **Install and restart** keeps your settings and leaves your files as they are. If an install fails, the current copy stays in place and says what to do next. Use **Help → Update Settings…** (⌘⌥U on Mac, Ctrl+Alt+U elsewhere) or **Help → Check for Updates…** (⌘⇧U on Mac, Ctrl+Shift+U elsewhere).
+The section shows the new version and its release notes, download progress and **Cancel**. Before installing, QuireHut checks that the update is genuine, asks you to confirm, and stops if a running job, transfer or unsaved change would be lost. **Install and restart** keeps your settings and leaves your files as they are. If an update fails, follow the message on screen. If QuireHut says the drive could not confirm the change, the new copy may already be in place. Check the drive before restarting. Use **Help → Update Settings…** (⌘⌥U on Mac, Ctrl+Alt+U elsewhere) or **Help → Check for Updates…** (⌘⇧U on Mac, Ctrl+Shift+U elsewhere).
 
 A cancelled download stays cancelled until you press **Download update** or a newer version appears. QuireHut checks for free disk space before it downloads and before it installs.
 

@@ -69,12 +69,10 @@ The Office test uses Python isolated mode. Install packages in an activated virt
 
 ## Publish a version
 
-1. Update the version in `apps/desktop/package.json` and `Cargo.toml`, `CHANGELOG.md` and `docs/release-notes.md`, including the version in its download links.
-2. Run **Actions → ci → Run workflow** on the exact `main` commit you plan to publish. Run the **release** workflow by hand on GitHub. It builds, installs and tries every installer without publishing.
-3. Run it again with **draft** turned on. It puts the installers and their checksums in a draft release. The summary of that run lists five values that name this exact draft.
-4. The owner checks the draft. To publish it, run the workflow on `main` with only **publish** turned on and enter the five values. Nothing is built again. The accepted draft becomes public, with its version tag, only when all tests passed on the same commit, `main` has not moved and every file is the one that was accepted.
-
-The installers are signed once the owner adds certificates. See [signing](docs/signing.md).
+1. Set the same version in `Cargo.toml` and `apps/desktop/package.json`. Update `Cargo.lock`, `CHANGELOG.md` and the links and heading in `docs/release-notes.md`. Run `node scripts/notices.mjs` to refresh the notices and SBOM.
+2. Follow the [release checklist and signing instructions](docs/signing.md#prepare-and-publish-release). Keep `main` on the chosen commit until publication.
+3. The owner selects `main` in **Actions → Prepare and Publish Release**, enters the version without the leading `v` and chooses whether to authorise publication. Leave publication off for a private draft.
+4. The workflow reuses matching production checks, builds and tests the installers once and verifies the signed updates. Publication promotes the exact verified draft. Check the public downloads, the website pull request and the Pages deployment in the report.
 
 ## Refresh the screenshots
 

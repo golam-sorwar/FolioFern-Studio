@@ -54,7 +54,7 @@ Leave Gatekeeper turned on. You do not need to disable macOS security protection
 
 ## Opening on Linux
 
-Download the Debian package for Ubuntu 24.04 or Debian 13 and later, or the AppImage for other recent 64-bit Linux distributions. QuireHut also publishes an optional graphical setup archive on the [download page](start.md). Check the file against `SHA256SUMS.txt` if you want to confirm it arrived unchanged.
+On a 64-bit Intel or AMD computer (x64), download the Debian package for Ubuntu 24.04 or Debian 13 and later, or the AppImage for other recent Linux distributions. QuireHut also publishes an optional graphical setup archive on the [download page](start.md). Check the file against `SHA256SUMS.txt` if you want to confirm it arrived unchanged.
 
 ## Get help or report trouble
 

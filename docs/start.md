@@ -8,13 +8,13 @@
 
 Windows and macOS may warn about an unknown publisher. Before you continue, [check the download](#check-the-download) and read the [download safety guide](download-safety.md). Keep your device protections on. Never override a malware or damaged-file alert.
 
-- **Linux:** Use the `.deb` package on Ubuntu 24.04 or Debian 13 and later (64-bit). On other recent 64-bit Linux distributions, use the AppImage or the optional graphical setup archive above.
+- **Linux:** All three downloads need a 64-bit Intel or AMD processor (x64). Use the `.deb` package on Ubuntu 24.04 or Debian 13 and later. On other recent Linux distributions, use the AppImage or the optional graphical setup archive above.
 
 Stop immediately if a checksum does not match, the file came from an unfamiliar site, unexpected prompts appear, or your work or school device policy forbids unsigned software. If installation is blocked or confusing, [report the problem](https://github.com/golam-sorwar/QuireHut/issues/new/choose) using made-up example files only — never private documents.
 
 ## Check the download
 
-This check is optional. It confirms that the file arrived exactly as published. It uses a terminal, so ask your IT support if that is new to you.
+This check confirms that the file arrived exactly as published. It uses a terminal, so ask your IT support if that is new to you.
 
 1. Download [SHA256SUMS.txt](https://github.com/golam-sorwar/QuireHut/releases/latest/download/SHA256SUMS.txt) for the latest release. For an older installer, get the checksum file from [the same release](https://github.com/golam-sorwar/QuireHut/releases).
 2. Open a terminal in your downloads folder. Run the command for your system below, replacing the example filename with the exact name of your installer.

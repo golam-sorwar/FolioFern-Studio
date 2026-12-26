@@ -1,6 +1,6 @@
 # Changelog
 
-## Website · Unreleased
+## Website
 
 - Follow illustrated examples for large logs, text encodings and printable label sheets.
 

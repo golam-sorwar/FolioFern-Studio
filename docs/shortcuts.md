@@ -10,6 +10,7 @@ Use these default shortcuts while QuireHut is open. On Mac, ⌘ means Command, �
 | Open settings | ⌘, | Ctrl+, |
 | Open update settings | ⌘⌥U | Ctrl+Alt+U |
 | Check for updates | ⌘⇧U | Ctrl+Shift+U |
+| Next view in Markdown Studio | ⌥⇧V | Alt+Shift+V |
 
 Search for an action such as **Compress PDF**, **Capture and record** or **Compare documents**. Use **Tab** to move forward through controls and **Shift+Tab** to go back.
 

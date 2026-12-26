@@ -12,7 +12,7 @@ Stop if the file came from an unfamiliar site, the checksum differs, or your sys
 
 ## Linux cannot open the package
 
-Check the [Linux downloads](start.md). The Debian package (`.deb`) is for Ubuntu 24.04 or Debian 13 and later (64-bit). For other recent 64-bit distributions, use the AppImage or the optional graphical setup archive (`QuireHut-linux-x64-setup.tar.gz`). If the AppImage does not start, open a terminal in its folder and run these commands.
+The [Linux downloads](start.md) need a 64-bit Intel or AMD processor (x64). The Debian package (`.deb`) is for Ubuntu 24.04 or Debian 13 and later. For other recent distributions, use the AppImage or the optional graphical setup archive (`QuireHut-linux-x64-setup.tar.gz`). If the AppImage does not start, open a terminal in its folder and run these commands.
 
 ```sh
 chmod +x QuireHut-linux-x64.AppImage
