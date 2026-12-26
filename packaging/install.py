@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Per-user setup for the Linux AppImage release."""
 import shutil
+import subprocess
 import tempfile
 import threading
 from pathlib import Path
@@ -29,7 +30,24 @@ def install():
     entry = GLib.KeyFile()
     for key, value in {
         "Type": "Application", "Name": "QuireHut", "Icon": str(icon),
-        "Exec": f'"{path}"', "Categories": "Office;Graphics;"
+        "Exec": f'"{path}" %F', "Categories": "Office;Graphics;",
+        "MimeType": (
+            "application/pdf;text/markdown;image/jpeg;image/png;image/webp;image/tiff;"
+            "image/bmp;image/gif;image/heic;image/heif;image/avif;image/svg+xml;"
+            "image/vnd.microsoft.icon;image/vnd.adobe.photoshop;"
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document;"
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;"
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation;"
+            "application/vnd.oasis.opendocument.text;"
+            "application/vnd.oasis.opendocument.spreadsheet;"
+            "application/vnd.oasis.opendocument.presentation;application/msword;"
+            "application/vnd.ms-excel;application/vnd.ms-powerpoint;application/rtf;"
+            "text/csv;text/html;text/plain;video/mp4;video/quicktime;video/x-matroska;"
+            "video/x-msvideo;video/webm;video/x-m4v;video/mpeg;video/mp2t;video/x-flv;"
+            "video/ogg;video/x-ms-wmv;video/3gpp;audio/mpeg;audio/x-wav;audio/flac;"
+            "audio/aac;audio/mp4;audio/ogg;audio/opus;audio/x-matroska;audio/x-ms-wma;"
+            "audio/x-aiff;audio/ac3;"
+        ),
     }.items():
         entry.set_string("Desktop Entry", key, value)
     # Stage beside the destination so an interrupted copy preserves the existing app.
@@ -45,6 +63,10 @@ def install():
     # Only once the new one is in place, so that the menu keeps one entry.
     for path in EARLIER:
         path.unlink(missing_ok=True)
+    # Some file managers look up Open With choices in a cache.
+    refresh = shutil.which("update-desktop-database")
+    if refresh:
+        subprocess.run([refresh, str(ENTRY.parent)], check=True)
 
 
 class Setup(Gtk.Window):
@@ -89,7 +111,7 @@ class Setup(Gtk.Window):
     def copy(self):
         try:
             install()
-        except (OSError, GLib.Error) as error:
+        except (OSError, GLib.Error, subprocess.CalledProcessError) as error:
             GLib.idle_add(self.finish, str(error))
         else:
             GLib.idle_add(self.finish, None)

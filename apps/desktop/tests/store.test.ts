@@ -31,6 +31,86 @@ beforeEach(() => {
   bridge.reply = {};
 });
 describe('tabs', () => {
+  it('reopens pictures from history in the editor even with an uncommon extension', async () => {
+    for (const name of ['logo.SVG', 'image.psd', 'photo.jfif']) {
+      bridge.reply.open = () => ({ session: name, warnings: [] });
+      const file = { handle: name, name, info: { type: 'image' } } as OpenedFile;
+      await store.reopen({ name, file, id: name, folder: '', at: 1, what: 'opened' });
+      expect(store.activeId.value).toBe('doc-' + name);
+    }
+  });
+  it('sends a video with unknown dimensions to the video tool alongside other file types', async () => {
+    const files = [
+      { handle: 'video', name: 'movie.flv', info: { type: 'media', details: { videoTracks: 1, width: 0, audioTracks: 1 } } },
+      { handle: 'audio', name: 'audio.mka', info: { type: 'media', details: { videoTracks: 0, width: 0, audioTracks: 1 } } },
+      { handle: 'text', name: 'readme.MD', info: { type: 'document', format: 'md' } },
+      { handle: 'office', name: 'sheet.xlsx', info: { type: 'document', format: 'xlsx' } },
+    ] as OpenedFile[];
+    await store.openFiles(files);
+    const opened = store.tabs.flatMap((t) => (t.kind === 'tool' ? t.files.map((file) => [t.tool, file.handle]) : []));
+    expect(opened).toEqual([
+      ['convert-video', 'video'],
+      ['convert-audio', 'audio'],
+      ['markdown-studio', 'text'],
+      ['office-to-pdf', 'office'],
+    ]);
+  });
+  it('keeps a document sent while a close question is waiting', async () => {
+    await store.start();
+    store.closing.value = doc('pending', true);
+    bridge.emit({ type: 'opened', data: [{ handle: 'note', name: 'note.md', info: { type: 'document', format: 'md' } }] });
+    await tick();
+    expect(store.tabs).toHaveLength(1);
+    store.closing.value = null;
+    await tick();
+    expect(store.tabs[1]?.title).toBe('note.md');
+  });
+  it('waits for the window close question before asking for a password after inspection', async () => {
+    const file = { handle: 'locked', name: 'locked.pdf' } as OpenedFile;
+    bridge.reply.inspect = () => ({ ...file, error: { code: 'passwordRequired' } });
+    const opening = store.openFiles([file]);
+    store.leaving.value = { unsaved: ['note.md'], working: false };
+    await tick();
+    const early = store.locked.value;
+    store.leaving.value = null;
+    await tick();
+    const prompt = store.locked.value;
+    prompt?.done(null);
+    await opening;
+    expect(early).toBeNull();
+    expect(prompt?.file.name).toBe(file.name);
+  });
+  it('keeps focus on a close question that appears while an image is opening', async () => {
+    const file = { handle: 'img', name: 'picture.png', info: { type: 'image' } } as OpenedFile;
+    bridge.reply.open = () => {
+      store.closing.value = doc('pending', true);
+      return { session: 'img', warnings: [] };
+    };
+    const opening = store.openFiles([file]);
+    await tick();
+    const before = store.activeId.value;
+    store.closing.value = null;
+    await opening;
+    expect(before).toBe('home');
+    expect(store.activeId.value).toBe('doc-img');
+  });
+  it('only a drop sends a file to the active tool', async () => {
+    await store.start();
+    const data = [{ handle: 'image', name: 'valley.png', info: { type: 'image' } }];
+    const receive = vi.fn();
+    store.dropped.value = receive;
+    bridge.reply.open = () => ({ session: 'image', warnings: [] });
+    try {
+      bridge.emit({ type: 'opened', data });
+      await tick();
+      expect(receive).not.toHaveBeenCalled();
+      expect(store.activeId.value).toBe('doc-image');
+      bridge.emit({ type: 'dropped', data });
+      expect(receive).toHaveBeenCalledWith(data);
+    } finally {
+      store.dropped.value = null;
+    }
+  });
   it('closing twice quickly never reaches the next tab', () => {
     store.tabs.push(doc('a', false), doc('b', true));
     store.closeTab('a');

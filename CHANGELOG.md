@@ -1,5 +1,12 @@
 # Changelog
 
+## Desktop · Unreleased
+
+- On Mac, QuireHut now opens the files you select in Finder even when the app is closed. Finder also lists QuireHut under **Open With** for Markdown files.
+- **Open with** now covers the file types in **Open files** on Mac, Windows and Linux. The Linux setup wizard passes all selected files to QuireHut.
+- Files opened from your computer wait for password and close questions. They open separately even when the current tool accepts dropped files.
+- Videos with an unknown picture size now open in the video tool. Icons containing an opaque RGB picture can be previewed, and JFIF, PSD and SVG pictures reopen from History.
+
 ## Website
 
 - Follow illustrated examples for large logs, text encodings and printable label sheets.

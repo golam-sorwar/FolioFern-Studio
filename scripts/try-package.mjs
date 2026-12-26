@@ -144,6 +144,17 @@ if (platform === 'linux') {
 } else {
   run(file('-setup.exe'), ['/S']);
   for (let i = 0; i < 60 && !existsSync(join(dir, 'quirehut-cli.exe')); i++) await wait(1000);
+  const registered = JSON.parse(execFileSync('powershell', ['-NoProfile', '-Command', String.raw`
+    $app = 'HKCU:\Software\Classes\Applications\QuireHut.exe'
+    @{
+      command = (Get-Item "$app\shell\open\command").GetValue('')
+      types = (Get-Item "$app\SupportedTypes").GetValueNames()
+    } | ConvertTo-Json
+  `], { encoding: 'utf8' }));
+  assert.equal(registered.command, `"${app}" "%1"`);
+  const config = JSON.parse(readFileSync(join(root, 'apps/desktop/src-tauri/tauri.conf.json'), 'utf8'));
+  const extensions = config.bundle.fileAssociations.flatMap((type) => type.ext.map((ext) => `.${ext}`));
+  assert.deepEqual(registered.types.sort(), extensions.sort());
 }
 console.log(readdirSync(dir).filter((f) => /quirehut/i.test(f)));
 assert.equal(execFileSync(cli, ['--version'], { encoding: 'utf8' }).trim(), `quirehut-cli ${expectedVersion}`);
@@ -213,10 +224,13 @@ async function why(f, a, opened) {
     await wait(2000);
   }
 }
-/** Starts the application with a file, waits until the file is open, and leaves it alone for a while. */
-async function open(app, page) {
-  const opened = (since) => history().some((e) => e.path === page && e.at >= Math.floor(since / 1000));
-  const [f, a] = platform === 'linux' ? ['xvfb-run', ['-a', app, page]] : [app, [page]];
+/** Starts the application with files, waits until all are open, and leaves it alone for a while. */
+async function open(app, ...files) {
+  const opened = (since) => {
+    const entries = history();
+    return files.every((path) => entries.some((e) => e.path === path && e.at >= Math.floor(since / 1000)));
+  };
+  const [f, a] = platform === 'linux' ? ['xvfb-run', ['-a', app, ...files]] : [app, files];
   // Without FUSE, an AppImage unpacks itself first.
   const child = spawn(f, a, { stdio: 'inherit', detached: platform === 'linux', env: { ...process.env, APPIMAGE_EXTRACT_AND_RUN: '1' } });
   let ended = null;
@@ -256,6 +270,14 @@ try {
 }
 try {
   if (platform === 'darwin') await measureIdle(child);
+  if (platform === 'win32') {
+    const note = join(work, 'Second launch #1.md');
+    writeFileSync(note, '# Another window\n');
+    run(app, [note], { timeout: 30000 });
+    for (let i = 0; i < 60 && !history().some((e) => e.path === note); i++) await wait(500);
+    assert.ok(history().some((e) => e.path === note), 'The running application missed a Markdown file');
+    assert.equal(child.exitCode, null, 'The first window closed');
+  }
 } finally {
   close(child);
 }
@@ -270,7 +292,10 @@ try {
   mkdirSync(config);
   writeFileSync(join(config, 'settings.json'), JSON.stringify(kept));
   writeFileSync(join(config, 'recents.json'), JSON.stringify([listed]));
-  close(await open(app, page));
+  const note = join(work, 'First launch #1.md');
+  writeFileSync(note, '# First launch\n');
+  close(await open(app, page, note));
+  assert.equal(readFileSync(note, 'utf8'), '# First launch\n');
   await wait(2000);
   checkProfile(kept, settings(), [], history());
   assert.ok(history().some((entry) => entry.path === listed), 'The candidate lost the legacy list');

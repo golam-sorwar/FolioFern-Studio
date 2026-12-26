@@ -20,6 +20,8 @@ Check the input and output columns before choosing a [tool](tools.md). For a fil
 | PSD | Composite image only | No | Requires a saved, flattened preview. Individual layers cannot be edited |
 | Camera RAW | No | No | Develop the photo in another program first |
 
+You can open JFIF pictures as JPEGs. Icons can contain several sizes. QuireHut opens one picture from the icon. Support for icons containing a PNG without transparency is coming in the next release.
+
 **What a picture keeps.** Review the warnings before saving. For upload forms, check [image dimensions](tools.md#resize-an-image) as well as [file size](help.md#compress-a-picture).
 
 | | JPG | PNG | WebP | AVIF | TIFF | GIF, BMP, ICO |
@@ -39,7 +41,7 @@ Check the input and output columns before choosing a [tool](tools.md). For a fil
 | HTML | PDF | Built in, or LibreOffice if present, after scripts and remote content are removed |
 | Markdown (.md, .markdown, .mdown) | PDF | Built in, with a tool of its own. Pictures, and sources in .bib or .json files, are used when you choose them |
 | Markdown | Word (.docx), web page, web page with its files, Markdown with its files, PNG or JPG pages, drawings as SVG | Built in. [What each one keeps](#what-markdown-keeps) is said before anything is saved |
-| Markdown | Markdown | Read and written in Markdown Studio. What you don't change stays exactly the same |
+| Markdown | Markdown | Use **Open files…** to read and write in Markdown Studio. The next release also adds Markdown to **Open with → QuireHut**. What you don't change stays exactly the same |
 | Plain text | PDF | Built in |
 | Pictures, including multi-page TIFF | PDF | Built in, with optional straightening, clean-up and text recognition |
 | PDF | JPG, PNG, WebP, TIFF, AVIF, BMP | Pages at a chosen resolution, or the pictures inside |

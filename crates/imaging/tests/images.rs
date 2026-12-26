@@ -31,6 +31,47 @@ fn save(img: impl Into<DynamicImage>, f: image::ImageFormat) -> Vec<u8> {
     img.into().write_to(&mut c, f).unwrap();
     c.into_inner()
 }
+#[test]
+fn an_icon_with_an_opaque_rgb_png_opens_without_changing_colours() {
+    let original = photo(32, 32);
+    let png = save(original.clone(), image::ImageFormat::Png);
+    let mut icon = vec![0, 0, 1, 0, 1, 0, 32, 32, 0, 0, 1, 0, 24, 0];
+    icon.extend_from_slice(&(png.len() as u32).to_le_bytes());
+    icon.extend_from_slice(&22u32.to_le_bytes());
+    icon.extend_from_slice(&png);
+    let picture = decode(&icon, None).unwrap();
+    assert_eq!(
+        picture.frames[0].image.to_rgba8(),
+        DynamicImage::from(original).to_rgba8()
+    );
+    icon[6] = 16;
+    assert!(decode(&icon, None).is_err());
+    icon[6] = 32;
+    icon[14..18].copy_from_slice(&8u32.to_le_bytes());
+    assert!(decode(&icon, None).is_err());
+}
+
+#[test]
+fn a_mismatched_icon_entry_cannot_substitute_another_picture() {
+    let original = photo(32, 32);
+    let first = save(original.clone(), image::ImageFormat::Png);
+    let second = save(noise(32, 32), image::ImageFormat::Png);
+    let mut icon = vec![0, 0, 1, 0, 2, 0];
+    let mut offset = 38u32;
+    for (side, png) in [(64, &first), (32, &second)] {
+        icon.extend_from_slice(&[side, side, 0, 0, 1, 0, 24, 0]);
+        icon.extend_from_slice(&(png.len() as u32).to_le_bytes());
+        icon.extend_from_slice(&offset.to_le_bytes());
+        offset += png.len() as u32;
+    }
+    icon.extend_from_slice(&first);
+    icon.extend_from_slice(&second);
+    assert!(decode(&icon, None).is_err());
+    // Two entries claiming the same size are ambiguous too.
+    icon[6..8].fill(32);
+    assert!(decode(&icon, None).is_err());
+}
+
 fn with_exif(jpg: Vec<u8>, orientation: u16) -> Vec<u8> {
     use exif::{experimental::Writer, Field, In, Rational, Tag, Value};
     use img_parts::ImageEXIF;

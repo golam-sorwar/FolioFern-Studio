@@ -22,6 +22,16 @@ type App<'a> = State<'a, Arc<Broker>>;
 struct Waiting(Mutex<Option<Vec<PathBuf>>>);
 struct Leaving(Mutex<Option<Instant>>);
 
+impl Waiting {
+    fn take(&self) -> Vec<PathBuf> {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            .unwrap_or_default()
+    }
+}
+
 async fn run(b: Arc<Broker>, command: serde_json::Value) -> Result<Reply, FfError> {
     let c: Command = serde_json::from_value(command).map_err(|_| FfError::invalid("command"))?;
     tauri::async_runtime::spawn_blocking(move || b.run(c))
@@ -78,12 +88,7 @@ async fn pixels(app: App<'_>, command: serde_json::Value) -> Result<ipc::Respons
 #[tauri::command]
 async fn ready(app: App<'_>, waiting: State<'_, Waiting>, window: WebviewWindow) -> Result<(), FfError> {
     let _ = window.show();
-    let files = waiting
-        .0
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .take()
-        .unwrap_or_default();
+    let files = waiting.take();
     let b = app.inner().clone();
     tauri::async_runtime::spawn_blocking(move || b.opened(files))
         .await
@@ -121,27 +126,53 @@ fn stays_here(to: &tauri::Url) -> bool {
     }
 }
 
-fn hand_over(app: &tauri::AppHandle, files: Vec<PathBuf>) {
+fn hand_over<R: tauri::Runtime>(app: &tauri::AppHandle<R>, files: Vec<PathBuf>) {
     if files.is_empty() {
         return;
     }
-    if let Some(w) = app.try_state::<Waiting>() {
-        if let Some(list) = w.0.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-            list.extend(files);
-            return;
-        }
+    let waiting = app.state::<Waiting>();
+    if let Some(list) = waiting.0.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        list.extend(files);
+        return;
     }
-    if let Some(b) = app.try_state::<Arc<Broker>>() {
-        let b = b.inner().clone();
-        tauri::async_runtime::spawn_blocking(move || b.opened(files));
-    }
+    // Only ready can drain the queue, and it already holds the broker.
+    let b = app.state::<Arc<Broker>>().inner().clone();
+    tauri::async_runtime::spawn_blocking(move || b.opened(files));
 }
-fn arguments(list: impl Iterator<Item = String>, folder: PathBuf) -> Vec<PathBuf> {
+fn local_file(url: tauri::Url) -> Option<PathBuf> {
+    if url.scheme() != "file" || url.has_host() {
+        return None;
+    }
+    url.to_file_path().ok()
+}
+
+fn arguments(list: impl Iterator<Item = impl AsRef<std::ffi::OsStr>>, folder: PathBuf) -> Vec<PathBuf> {
     list.skip(1)
-        .filter(|a| !a.starts_with('-'))
-        .map(|a| folder.join(a))
+        .filter_map(|arg| {
+            let arg = arg.as_ref();
+            if arg.as_encoded_bytes().starts_with(b"-") {
+                return None;
+            }
+            // Decode only file URLs. A percent sign in an ordinary filename is literal.
+            if let Some(s) = arg
+                .to_str()
+                .filter(|s| s.get(..6).is_some_and(|p| p.eq_ignore_ascii_case("file:/")))
+            {
+                return local_file(tauri::Url::parse(s).ok()?);
+            }
+            Some(folder.join(arg))
+        })
         .filter(|p| p.is_file())
         .collect()
+}
+
+// Finder and a second launch can both send files before setup runs.
+fn initial_state<R: tauri::Runtime>(builder: tauri::Builder<R>, files: Vec<PathBuf>) -> tauri::Builder<R> {
+    builder
+        .manage(Waiting(Mutex::new(Some(files))))
+        .manage(Leaving(Mutex::new(None)))
+        .manage(updates::Updates::default())
+        .manage(capture::CaptureSession::default())
 }
 
 fn main() {
@@ -150,7 +181,8 @@ fn main() {
     if !std::path::Path::new("/dev/dri").exists() && std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
         std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
     }
-    let builder = tauri::Builder::default();
+    let files = arguments(std::env::args_os(), std::env::current_dir().unwrap_or_default());
+    let builder = initial_state(tauri::Builder::default(), files);
     #[cfg(target_os = "linux")]
     let builder = builder.on_permission_request(|_, kind| may_record(kind));
     let app = builder
@@ -162,8 +194,6 @@ fn main() {
             tray::show(app);
             hand_over(app, arguments(args.into_iter(), folder.into()));
         }))
-        .manage(updates::Updates::default())
-        .manage(capture::CaptureSession::default())
         .menu(updates::menu)
         .on_menu_event(updates::menu_event)
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -186,16 +216,15 @@ fn main() {
                 version: app.package_info().version.to_string(),
             };
             app.manage(Broker::new(Arc::new(Desktop(app.handle().clone())), places)?);
-            app.manage(Waiting(Mutex::new(Some(arguments(
-                std::env::args(),
-                std::env::current_dir().unwrap_or_default(),
-            )))));
-            app.manage(Leaving(Mutex::new(None)));
             tray::start(app.handle());
             Ok(())
         })
         .on_window_event(|w, e| match e {
-            WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => hand_over(w.app_handle(), paths.clone()),
+            WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
+                let b = w.state::<Arc<Broker>>().inner().clone();
+                let files = paths.clone();
+                tauri::async_runtime::spawn_blocking(move || b.dropped(files));
+            }
             WindowEvent::CloseRequested { api, .. } => {
                 if w.state::<updates::Updates>()
                     .installing
@@ -244,7 +273,8 @@ fn main() {
     app.run(|app, event| match event {
         #[cfg(target_os = "macos")]
         tauri::RunEvent::Opened { urls } => {
-            hand_over(app, urls.into_iter().filter_map(|u| u.to_file_path().ok()).collect())
+            tray::show(app);
+            hand_over(app, urls.into_iter().filter_map(local_file).collect())
         }
         // Keep native Quit from interrupting replacement. Tauri's restart has an explicit exit code.
         tauri::RunEvent::ExitRequested { code: None, api, .. } => {
@@ -263,6 +293,91 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_remote_address_never_becomes_a_file_path() {
+        for url in [
+            "file://server/share/note.md",
+            "https://example.org/note.md",
+            "custom:///tmp/note.md",
+        ] {
+            assert!(super::local_file(url.parse().unwrap()).is_none());
+        }
+    }
+
+    #[test]
+    fn a_launcher_can_pass_local_paths_and_file_urls_together() {
+        let dir = tempfile::tempdir().unwrap();
+        let names = ["notes #1.md", "Résumé 100%.pdf", "image%20one.png"];
+        let files = names.map(|name| dir.path().join(name));
+        for path in &files {
+            std::fs::write(path, []).unwrap();
+        }
+        let args = [
+            "QuireHut".to_owned(),
+            files[0].to_str().unwrap().to_owned(),
+            tauri::Url::from_file_path(&files[1]).unwrap().into(),
+            names[2].to_owned(),
+            "--flag".to_owned(),
+            ".".to_owned(),
+            "https://example.org/remote.pdf".to_owned(),
+        ];
+        assert_eq!(super::arguments(args.into_iter(), dir.path().into()), files);
+    }
+
+    #[test]
+    fn picture_associations_list_their_own_media_types() {
+        let config: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let types = config["bundle"]["fileAssociations"].as_array().unwrap();
+        for (ext, mime) in [
+            ("jpg", "image/jpeg"),
+            ("jpeg", "image/jpeg"),
+            ("png", "image/png"),
+            ("webp", "image/webp"),
+            ("tif", "image/tiff"),
+            ("tiff", "image/tiff"),
+            ("bmp", "image/bmp"),
+            ("gif", "image/gif"),
+            ("heic", "image/heic"),
+            ("heif", "image/heif"),
+            ("avif", "image/avif"),
+            ("svg", "image/svg+xml"),
+        ] {
+            let entry = types
+                .iter()
+                .find(|t| t["ext"].as_array().unwrap().iter().any(|e| e == ext))
+                .unwrap();
+            assert_eq!(entry["mimeType"], mime, "{ext}");
+        }
+    }
+
+    #[test]
+    fn files_received_before_setup_wait_for_the_window() {
+        use super::*;
+        use tauri::test::{mock_builder, mock_context, noop_assets};
+
+        let files = ["Argument.pdf", "First note #1.md", "Second.pdf", "Third.png"].map(PathBuf::from);
+        let app = initial_state(mock_builder(), files[..1].to_vec())
+            .build(mock_context(noop_assets()))
+            .unwrap();
+        hand_over(app.handle(), files[1..3].to_vec());
+        hand_over(app.handle(), vec!["Third.png".into()]);
+
+        let waiting = app.state::<Waiting>();
+        assert_eq!(waiting.take(), files);
+        assert!(waiting.take().is_empty());
+    }
+
+    #[test]
+    fn markdown_is_an_alternate_open_with_choice() {
+        let config: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let types = config["bundle"]["fileAssociations"].as_array().unwrap();
+        let markdown = types.iter().find(|t| t["mimeType"] == "text/markdown").unwrap();
+        assert_eq!(markdown["rank"], "Alternate");
+        for ext in ["md", "markdown", "mdown"] {
+            assert!(markdown["ext"].as_array().unwrap().iter().any(|e| e == ext));
+        }
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn only_screen_and_microphone_are_allowed_by_the_window() {

@@ -182,6 +182,10 @@ fn answer(b: &Broker, shell: &Bridge, dist: &Path, url: &str, body: &str) -> Ans
             js(Value::Null, 200)
         }
         "/drop" => {
+            b.dropped(serde_json::from_str(body).unwrap());
+            js(Value::Null, 200)
+        }
+        "/open" => {
             b.opened(serde_json::from_str(body).unwrap());
             js(Value::Null, 200)
         }

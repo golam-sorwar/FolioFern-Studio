@@ -10,6 +10,12 @@ This guide follows the development branch. Check the [release notes](https://git
 
 On **Home**, choose **Open files…**, drop a file on the window or press **Ctrl+O** (**⌘O** on Mac). Search for a task such as “smaller” or “PDF to Word”. Press **Ctrl+K** (**⌘K** on Mac) to find a tool from another tab.
 
+**Coming in the next release.** More file types will appear under **Open with**. In 1.0.1, use **Open files…** if QuireHut is missing from the menu.
+
+Right-click a supported file in your file manager and choose **Open with → QuireHut**. On Mac, you can also Control-click in Finder. If QuireHut is already your default for that kind of file, double-click it.
+
+PDFs and pictures open in separate tabs. Markdown files open in **Markdown Studio**. To put a picture in a note, drag it onto the Markdown source. Office files, web pages and plain text go to **Documents to PDF**. Video and audio files go to their conversion tools. You can review the files before starting a conversion.
+
 Check the suggested tool, file, format and size before running. If a word was missed or the results are unexpected, search by tool name or browse **All tools**. For a visible signature, search for “add my signature”. For a digital signature with a certificate, choose **Sign with a certificate**. You can fill existing fields in **Fill & Sign**.
 
 When you leave an open document for Home, check its name or choose **Choose another**. Finish pending edits before sending a PDF to another tool. If the source changes, open the tool again from the document. Save a copy of an edited picture before using it elsewhere. If another program replaces the saved file, open the new file yourself to review it. For a scan or several pictures saved as one PDF, choose **Compress PDF** in the result. Save any copies you want to keep.

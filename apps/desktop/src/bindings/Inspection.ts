@@ -3,4 +3,4 @@ import type { ImageInfo } from "./ImageInfo";
 import type { OfficeParts } from "./OfficeParts";
 import type { PdfInfo } from "./PdfInfo";
 
-export type Inspection = { "type": "image" } & ImageInfo | { "type": "pdf" } & PdfInfo | { "type": "document", format: string, parts: OfficeParts | null, } | { "type": "media", details: {duration:number,width:number,height:number,codec:string,audioTracks:number,subtitleTracks:number,bytes:number,hdr:boolean,fps:number,variable:boolean,alpha:boolean,chapters:number,readable:boolean}, };
+export type Inspection = { "type": "image" } & ImageInfo | { "type": "pdf" } & PdfInfo | { "type": "document", format: string, parts: OfficeParts | null, } | { "type": "media", details: {duration:number,width:number,height:number,codec:string,videoTracks:number,audioTracks:number,subtitleTracks:number,bytes:number,hdr:boolean,fps:number,variable:boolean,alpha:boolean,chapters:number,readable:boolean}, };

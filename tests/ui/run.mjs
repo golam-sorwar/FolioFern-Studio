@@ -3198,7 +3198,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
   },
 
   /** A file that another program changes, renames and deletes, and one that is saved to another folder. */
-  async outside({ page, answer, home, view, shot, told, drop }) {
+  async outside({ page, answer, home, view, shot, told, drop, post, fx }) {
     const file = join(home, 'notes.md');
     writeFileSync(file, '# Notes\n\none\n\ntwo\n\nthree\n');
     await page.getByRole('button', { name: 'Markdown Studio' }).click();
@@ -3246,6 +3246,18 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await drop(join(home, 'handed.markdown'));
     await view().getByRole('document').getByRole('heading', { name: 'Handed over' }).waitFor();
     assert.equal(await page.getByRole('navigation', { name: 'Open work' }).getByRole('button', { name: /^Switch to (handed|copy)/ }).count(), 2);
+    // Only a drop asks to insert a picture into the note. Opening it from the system gets a separate tab.
+    await drop('valley.png');
+    await page.getByRole('dialog', { name: 'Put this picture beside the document?' }).getByRole('button', { name: 'Cancel' }).click();
+    const sheet = join(home, 'Test #1.CSV');
+    writeFileSync(sheet, 'Name,Count\nPine,3\n');
+    await post('/open', [join(fx, 'valley.png'), sheet, join(fx, 'survey.pdf')]);
+    const tabs = page.getByRole('navigation', { name: 'Open work' });
+    await tabs.getByRole('button', { name: 'Switch to valley.png' }).waitFor();
+    await tabs.getByRole('button', { name: 'Switch to survey.pdf' }).waitFor();
+    await view().getByText('Test #1.CSV', { exact: true }).first().waitFor();
+    assert.equal(readFileSync(sheet, 'utf8'), 'Name,Count\nPine,3\n');
+    assert.equal(readFileSync(join(home, 'handed.markdown'), 'utf8'), '# Handed over\n');
   },
 
   /** Tables and lists are changed in the source: by keys, by commands, by pasting and by a repair that is looked at first. */

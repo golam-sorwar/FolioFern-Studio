@@ -29,7 +29,7 @@ const on = useVisible();
 const source = useTemplateRef<HTMLMediaElement>('source');
 const loud = useTemplateRef<HTMLCanvasElement>('loud');
 const details = computed(() => (props.file.info?.type === 'media' ? props.file.info.details : null));
-const video = computed(() => (details.value ? !!details.value.width : props.video));
+const video = computed(() => (details.value ? !!details.value.videoTracks : props.video));
 /** A light copy stands in for a file the player refuses. It begins at `from` and may cover only a stretch. */
 const light = ref<(Shown & { from: number }) | null>(null);
 const src = computed(() => light.value?.url ?? mediaUrl(props.file.handle));
@@ -165,7 +165,7 @@ function checkEnd() {
 function readDuration() {
   const player = source.value;
   // Some players run the sound of a picture they can't show.
-  if (player instanceof HTMLVideoElement && details.value?.width && !player.videoWidth) failed.value = true;
+  if (player instanceof HTMLVideoElement && details.value?.videoTracks && !player.videoWidth) failed.value = true;
   const t = player?.duration;
   if (t && Number.isFinite(t) && !light.value) measured.value = t;
 }

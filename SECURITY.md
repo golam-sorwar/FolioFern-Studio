@@ -8,6 +8,12 @@ Include the affected version, operating system, expected behaviour, observed imp
 
 If you accidentally exposed a credential, revoke or rotate it immediately. Never include the credential in your report.
 
+## Opening files from the desktop in the next release
+
+The desktop accepts native paths and local file URLs. It rejects URLs with remote hosts and never downloads a document. Only file URLs are decoded. The broker still gives the page handles and sends documents to a worker for reading.
+
+For an icon containing an opaque RGB PNG, the worker requires one matching size and checks the entry boundaries and picture dimensions before reading pixels.
+
 ## JSON Studio
 
 File handles travel through the broker. The worker bounds UTF-8 reads and rejects XML document types and external entities. The editor treats text as data. Schema references are refused and generated code and SQL are never run. Copy and save are explicit and can include secrets. CSV export prefixes potential spreadsheet formulas with an apostrophe. Review exported data before opening it elsewhere.

@@ -8,9 +8,9 @@ const host = useTemplateRef<HTMLCanvasElement>('host'),
   box = useTemplateRef<HTMLElement>('box'),
   ready = ref(false);
 const kind = (): IconName =>
-  /\.(mp4|mov|mkv|avi|webm|m4v|mpeg|mpg|ts|flv|m2ts|ogv|wmv)$/i.test(props.name)
+  /\.(mp4|mov|mkv|avi|webm|m4v|mpeg|mpg|ts|flv|m2ts|mts|ogv|wmv|3gp)$/i.test(props.name)
     ? 'video'
-    : /\.(mp3|wav|flac|aac|ogg|opus|m4a|wma|mka)$/i.test(props.name)
+    : /\.(mp3|wav|flac|aac|ogg|opus|m4a|wma|mka|aiff?|oga|ac3)$/i.test(props.name)
       ? 'audio'
       : /\.(xlsx?|ods|csv)$/i.test(props.name)
         ? 'table'

@@ -194,6 +194,49 @@ fn tiff_orientation(b: &[u8]) -> u8 {
         .map_or(1, |o| o as u8)
 }
 
+/// Some icon writers omit the alpha channel on opaque PNGs. Only use the selected
+/// size if it identifies one entry, and keep the PNG reader inside that entry.
+fn opaque_icon(bytes: &[u8], size: (u32, u32)) -> Result<DynamicImage> {
+    let invalid = || FfError::damaged("invalid icon entry");
+    let header = bytes.get(..6).ok_or_else(invalid)?;
+    let count = u16::from_le_bytes([header[4], header[5]]) as usize;
+    let end = 6 + 16 * count;
+    let directory = bytes.get(6..end).ok_or_else(invalid)?;
+    let pixels = |n: u8| if n == 0 { 256 } else { u32::from(n) };
+    let dimensions = |e: &[u8]| (pixels(e[0]), pixels(e[1]));
+    let rank = |e: &[u8]| {
+        let (w, h) = dimensions(e);
+        (u16::from_le_bytes([e[6], e[7]]), w * h)
+    };
+    // Match the ICO decoder's choice, including ties. A bad size in the selected
+    // entry must not redirect us to another picture with the PNG's dimensions.
+    let entries = directory.as_chunks::<16>().0;
+    let (mut entry, rest) = entries.split_last().ok_or_else(invalid)?;
+    for candidate in rest {
+        if rank(candidate) > rank(entry) {
+            entry = candidate;
+        }
+    }
+    let mut matching = entries.iter().filter(|e| dimensions(*e) == size);
+    if dimensions(entry) != size || matching.nth(1).is_some() {
+        return Err(invalid());
+    }
+    let length = u32::from_le_bytes([entry[8], entry[9], entry[10], entry[11]]) as usize;
+    let offset = u32::from_le_bytes([entry[12], entry[13], entry[14], entry[15]]) as usize;
+    if offset < end {
+        return Err(invalid());
+    }
+    let png = bytes.get(offset..).and_then(|b| b.get(..length)).ok_or_else(invalid)?;
+    let decoder = image::codecs::png::PngDecoder::new(Cursor::new(png)).map_err(bad)?;
+    if decoder.dimensions() != size
+        || decoder.color_type() != image::ColorType::Rgb8
+        || decoder.is_apng().map_err(bad)?
+    {
+        return Err(invalid());
+    }
+    DynamicImage::from_decoder(decoder).map_err(bad)
+}
+
 fn raster(bytes: &[u8], f: F, pic: &mut Picture) -> Result<()> {
     if f == F::Jpeg {
         complete_jpeg(bytes)?;
@@ -291,7 +334,11 @@ fn raster(bytes: &[u8], f: F, pic: &mut Picture) -> Result<()> {
             pic.icc = metadata::named_profile(p, t).or(pic.icc.take());
         }
     }
-    let img = DynamicImage::from_decoder(d).map_err(bad)?;
+    let img = if f == F::Ico && d.color_type() == image::ColorType::Rgb8 {
+        opaque_icon(bytes, (w, h))?
+    } else {
+        DynamicImage::from_decoder(d).map_err(bad)?
+    };
     pic.frames.push(Frame {
         image: unify(img),
         delay_ms: 0,

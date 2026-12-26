@@ -8,6 +8,25 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[test]
+fn open_with_offers_the_same_files_as_the_general_picker() {
+    let config: Value = serde_json::from_str(include_str!("../../../apps/desktop/src-tauri/tauri.conf.json")).unwrap();
+    let mut offered = Vec::new();
+    for association in config["bundle"]["fileAssociations"].as_array().unwrap() {
+        assert_eq!(association["rank"], "Alternate");
+        for ext in association["ext"].as_array().unwrap() {
+            offered.push(ext.as_str().unwrap());
+        }
+    }
+    let mut expected = vec!["pdf"];
+    expected.extend(ff_export::files::IMAGES);
+    expected.extend(ff_export::files::DOCUMENTS);
+    expected.extend_from_slice(MEDIA_EXTENSIONS);
+    offered.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(offered, expected);
+}
+
 #[derive(Default)]
 struct Fake {
     files: Mutex<Vec<PathBuf>>,
