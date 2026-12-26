@@ -30,6 +30,16 @@ const run = {
 };
 const check = { name: 'CI result', run_id: 9, run_attempt: 2, head_sha: sha, conclusion: 'success' };
 
+test('a PR without required reviews can merge only when GitHub and CI agree', () => {
+  const ready = (reviewDecision, mergeStateStatus = 'CLEAN', mergeable = true, jobs = [check]) =>
+    eligible({ ...pr, mergeable }, sha, base, { ...decision, reviewDecision, mergeStateStatus }, run, jobs);
+  assert(ready(null));
+  assert(!ready(null, 'BLOCKED'));
+  assert(!ready(null, 'CLEAN', false));
+  assert(!ready(null, 'CLEAN', true, []));
+  for (const review of ['REVIEW_REQUIRED', 'CHANGES_REQUESTED', 'UNKNOWN', undefined]) assert(!ready(review));
+});
+
 test('a designated owner PR must still have its exact approved head, base and successful checks', () => {
   const ready = (change = {}, state = {}, ci = {}, checks = [check]) =>
     eligible({ ...pr, mergeable: true, ...change }, sha, base, { ...decision, ...state }, { ...run, ...ci }, checks);

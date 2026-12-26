@@ -38,7 +38,9 @@ export function eligible(pr, sha, base, decision, run, jobs) {
   assert.equal(pr.draft, false);
   assert.equal(decision.headRefOid, sha);
   assert.equal(decision.baseRefOid, base);
-  if (decision.mergeStateStatus !== 'CLEAN' || decision.reviewDecision !== 'APPROVED' || pr.mergeable !== true) return false;
+  if (decision.mergeStateStatus !== 'CLEAN' || pr.mergeable !== true) return false;
+  // GitHub returns an explicit null when no review is required. A missing field must stop the merge.
+  if (decision.reviewDecision !== 'APPROVED' && decision.reviewDecision !== null) return false;
   if (
     run?.path !== '.github/workflows/ci.yml' ||
     run.head_repository.full_name !== repo ||
